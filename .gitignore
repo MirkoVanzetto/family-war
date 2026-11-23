@@ -1,0 +1,19 @@
+# Godot 4
+godot/.godot/
+*.import
+*.translation
+.godot/
+
+# Builds & large generated exports
+build/
+*.exe
+*.pck
+*.zip
+*.tar.gz
+*.log
+
+# Python / OS
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
