@@ -2,8 +2,12 @@
 
 FPS multiplayer arcade in **Godot 4** che combina il gameplay veloce di **Krunker** (slide-hop, mira rapida, TTK incisivo) con personaggi personalizzati dotati di armi esclusive e abilità speciali stile **Black Ops 3 Specialists**, ambientato su **Nuketown** low-poly.
 
+## Download Windows (.zip con FamilyWar.exe)
+Scarica direttamente l'archivio pronto per Windows dal repository:
+- **[Scarica FamilyWar_Windows.zip](dist/FamilyWar_Windows.zip)** (contiene `FamilyWar.exe` portatile da estrarre e avviare su entrambi i PC)
+
 ## Come Giocare su 2 PC (LAN o Tailscale)
-1. Scarica o copia la build Windows `build/windows/FamilyWar.exe` (oppure apri `godot/project.godot` in Godot 4.7+) su entrambi i PC Windows.
+1. Scarica ed estrai [dist/FamilyWar_Windows.zip](dist/FamilyWar_Windows.zip) su entrambi i PC Windows (oppure apri `godot/project.godot` in Godot 4.7+).
 2. **PC 1 (Host)**: avvia `FamilyWar.exe`, scegli il tuo agente e clicca **CREA LOBBY (HOST)** (porta predefinita `7777`, modificabile).
    - Nella schermata della Lobby vedrai automaticamente il tuo **IP Tailscale** (`100.x.x.x:7777`) e il tuo **IP LAN** (`192.168.x.x:7777`) con il pulsante **COPIA IP:PORTA**.
    - Puoi scegliere modalità (**TCT 6v6** o **Deathmatch FFA**), limite kill e se riempire gli slot vuoti con i Bot (es. giocare 1v1 puro oppure 2 umani + 10 bot = 6v6!).

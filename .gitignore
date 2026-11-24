@@ -9,6 +9,7 @@ build/
 *.exe
 *.pck
 *.zip
+!dist/FamilyWar_Windows.zip
 *.tar.gz
 *.log
 
