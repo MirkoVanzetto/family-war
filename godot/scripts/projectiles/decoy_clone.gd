@@ -23,13 +23,14 @@ func _ready() -> void:
 	var res := load("res://assets/models/characters/twins_towers.glb") as PackedScene
 	if res != null:
 		_model_root = res.instantiate()
+		# Rotate 180 deg around Y so clone faces Godot -Z (FORWARD), never running backwards!
+		_model_root.rotation.y = PI
 		add_child(_model_root)
 		_apply_hologram_tint(_model_root)
 		var anim := _find_anim_player(_model_root)
 		if anim != null and anim.has_animation("Run"):
 			anim.play("Run")
 
-	# Add decoy hitbox so enemies waste shots on it!
 	var hb := Area3D.new()
 	hb.collision_layer = 4
 	hb.collision_mask = 0
@@ -69,7 +70,7 @@ func _physics_process(delta: float) -> void:
 				break
 
 	if flat.length_squared() > 0.01:
-		look_at(global_position - flat, Vector3.UP)
+		look_at(global_position + flat, Vector3.UP)
 
 	_shoot_timer -= delta
 	if _shoot_timer <= 0.0:

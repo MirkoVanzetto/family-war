@@ -8,6 +8,8 @@ var _fov_slider: HSlider
 var _fov_val: Label
 var _vol_slider: HSlider
 var _vol_val: Label
+var _mus_slider: HSlider
+var _mus_val: Label
 
 
 func _ready() -> void:
@@ -21,7 +23,7 @@ func _ready() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(520, 0)
+	panel.custom_minimum_size = Vector2(540, 0)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.09, 0.11, 0.16, 0.98)
 	sb.border_color = Color(0.98, 0.78, 0.20)
@@ -33,12 +35,12 @@ func _ready() -> void:
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 26)
 	margin.add_theme_constant_override("margin_right", 26)
-	margin.add_theme_constant_override("margin_top", 20)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	margin.add_theme_constant_override("margin_top", 18)
+	margin.add_theme_constant_override("margin_bottom", 18)
 	panel.add_child(margin)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 8)
 	margin.add_child(vb)
 
 	var title := Label.new()
@@ -81,7 +83,7 @@ func _ready() -> void:
 	_fov_slider.value_changed.connect(_on_fov_changed)
 	vb.add_child(_fov_slider)
 
-	# Volume
+	# Master Volume
 	_vol_val = Label.new()
 	vb.add_child(_vol_val)
 	_vol_slider = HSlider.new()
@@ -91,6 +93,17 @@ func _ready() -> void:
 	_vol_slider.value = GameConfig.master_volume
 	_vol_slider.value_changed.connect(_on_vol_changed)
 	vb.add_child(_vol_slider)
+
+	# Match Background Music Volume (MP3)
+	_mus_val = Label.new()
+	vb.add_child(_mus_val)
+	_mus_slider = HSlider.new()
+	_mus_slider.min_value = 0.0
+	_mus_slider.max_value = 1.0
+	_mus_slider.step = 0.05
+	_mus_slider.value = GameConfig.music_volume
+	_mus_slider.value_changed.connect(_on_mus_changed)
+	vb.add_child(_mus_slider)
 
 	_update_labels()
 
@@ -103,27 +116,27 @@ func _ready() -> void:
 
 	var resume_btn := Button.new()
 	resume_btn.text = "RIPRENDI PARTITA (ESC)"
-	resume_btn.custom_minimum_size = Vector2(0, 42)
+	resume_btn.custom_minimum_size = Vector2(0, 40)
 	resume_btn.pressed.connect(_on_resume)
 	vb.add_child(resume_btn)
 
-	if not NetworkManager.is_offline and multiplayer.is_server():
+	if not NetworkManager.is_offline and NetworkManager.is_server_authority():
 		var lobby_btn := Button.new()
 		lobby_btn.text = "TORNA ALLA LOBBY"
-		lobby_btn.custom_minimum_size = Vector2(0, 40)
+		lobby_btn.custom_minimum_size = Vector2(0, 38)
 		lobby_btn.pressed.connect(func(): NetworkManager.return_to_lobby_from_match())
 		vb.add_child(lobby_btn)
 
 	var leave_btn := Button.new()
 	leave_btn.text = "ABBANDONA E TORNA AL MENU PRINCIPALE"
-	leave_btn.custom_minimum_size = Vector2(0, 42)
+	leave_btn.custom_minimum_size = Vector2(0, 40)
 	leave_btn.modulate = Color(1.0, 0.78, 0.42)
 	leave_btn.pressed.connect(_on_leave_to_menu)
 	vb.add_child(leave_btn)
 
 	var quit_btn := Button.new()
 	quit_btn.text = "ESCI DAL GIOCO (CHIUDI)"
-	quit_btn.custom_minimum_size = Vector2(0, 38)
+	quit_btn.custom_minimum_size = Vector2(0, 36)
 	quit_btn.modulate = Color(1.0, 0.50, 0.48)
 	quit_btn.pressed.connect(func(): get_tree().quit())
 	vb.add_child(quit_btn)
@@ -133,7 +146,8 @@ func _update_labels() -> void:
 	_sens_val.text = "Sensibilità Mouse: %.4f" % GameConfig.mouse_sensitivity
 	_ads_val.text = "Sensibilità Mira / Cecchino (ADS): %d%%" % int(roundf(GameConfig.ads_sensitivity_mult * 100.0))
 	_fov_val.text = "Campo Visivo (FOV): %d°" % int(GameConfig.fov)
-	_vol_val.text = "Volume Effetti Sonori: %d%%" % int(roundf(GameConfig.master_volume * 100.0))
+	_vol_val.text = "Volume Generale & Armi: %d%%" % int(roundf(GameConfig.master_volume * 100.0))
+	_mus_val.text = "Volume Musica Partita (MP3): %d%%" % int(roundf(GameConfig.music_volume * 100.0))
 
 
 func _on_sens_changed(v: float) -> void:
@@ -160,6 +174,12 @@ func _on_vol_changed(v: float) -> void:
 	_update_labels()
 
 
+func _on_mus_changed(v: float) -> void:
+	GameConfig.music_volume = v
+	GameConfig.save_settings()
+	_update_labels()
+
+
 func _on_resume() -> void:
 	visible = false
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
@@ -168,4 +188,4 @@ func _on_resume() -> void:
 func _on_leave_to_menu() -> void:
 	NetworkManager.disconnect_all()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+	NetworkManager.change_scene_safe("res://scenes/main_menu.tscn")

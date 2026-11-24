@@ -4,14 +4,18 @@ var _weapon_holder: Node3D = null
 var _weapon_node: Node3D = null
 var _hands_root: Node3D = null
 var _left_arm: Node3D = null
-var _muzzle_flash: MeshInstance3D = null
+var _muzzle_flash: Node3D = null
 var _muzzle_light: OmniLight3D = null
 var _flash_timer: float = 0.0
+var _shells: Array[Dictionary] = []
+var _shell_mesh: CylinderMesh = null
+var _shell_mat: StandardMaterial3D = null
 
-var _base_pos := Vector3(0.24, -0.23, -0.40)
-var _ads_pos := Vector3(0.0, -0.155, -0.30)
+var _base_pos := Vector3(0.23, -0.22, -0.38)
+var _ads_pos := Vector3(0.0, -0.148, -0.28)
 var _recoil_offset: float = 0.0
 var _recoil_pitch: float = 0.0
+var _recoil_roll: float = 0.0
 var _melee_swing: float = 0.0
 var _reload_progress: float = 0.0
 var _bob_phase: float = 0.0
@@ -24,31 +28,54 @@ func _ready() -> void:
 	_weapon_holder = Node3D.new()
 	add_child(_weapon_holder)
 
-	# Build muzzle flash spark + light
-	_muzzle_flash = MeshInstance3D.new()
-	var prism := SphereMesh.new()
-	prism.radius = 0.07
-	prism.height = 0.22
-	prism.radial_segments = 6
-	prism.rings = 3
-	_muzzle_flash.mesh = prism
-	_muzzle_flash.rotation_degrees.x = 90.0
+	# Starburst multi-fin muzzle flash + bright dynamic light!
+	_muzzle_flash = Node3D.new()
 	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(1.0, 0.86, 0.35, 0.92)
-	fmat.emission_enabled = true
-	fmat.emission = Color(1.0, 0.68, 0.18)
-	fmat.emission_energy_multiplier = 4.5
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.albedo_color = Color(1.0, 0.90, 0.42, 0.95)
 	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_muzzle_flash.material_override = fmat
+	fmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	for ang in [0.0, 60.0, 120.0]:
+		var fin := MeshInstance3D.new()
+		var q := BoxMesh.new()
+		q.size = Vector3(0.16, 0.032, 0.18)
+		fin.mesh = q
+		fin.rotation_degrees.z = ang
+		fin.material_override = fmat
+		_muzzle_flash.add_child(fin)
+
+	var core := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.048
+	sph.height = 0.16
+	sph.radial_segments = 6
+	sph.rings = 3
+	core.mesh = sph
+	core.rotation_degrees.x = 90.0
+	core.material_override = fmat
+	_muzzle_flash.add_child(core)
+
 	_muzzle_flash.visible = false
 	_weapon_holder.add_child(_muzzle_flash)
 
 	_muzzle_light = OmniLight3D.new()
-	_muzzle_light.light_color = Color(1.0, 0.78, 0.35)
-	_muzzle_light.light_energy = 1.6
-	_muzzle_light.omni_range = 4.5
+	_muzzle_light.light_color = Color(1.0, 0.78, 0.34)
+	_muzzle_light.light_energy = 2.1
+	_muzzle_light.omni_range = 5.2
 	_muzzle_light.visible = false
 	_weapon_holder.add_child(_muzzle_light)
+
+	# Brass shell casing shared mesh/material for zero-alloc crisp ejection!
+	_shell_mesh = CylinderMesh.new()
+	_shell_mesh.top_radius = 0.0065
+	_shell_mesh.bottom_radius = 0.007
+	_shell_mesh.height = 0.032
+	_shell_mesh.radial_segments = 6
+	_shell_mat = StandardMaterial3D.new()
+	_shell_mat.albedo_color = Color(0.95, 0.76, 0.24)
+	_shell_mat.metallic = 0.88
+	_shell_mat.roughness = 0.24
 
 
 func setup_character_style(cid: String) -> void:
@@ -72,15 +99,14 @@ func _rebuild_first_person_hands() -> void:
 	sleeve_mat.roughness = 0.80
 	var bare_forearm := bool(ch.get("bare_forearm", false))
 
-	# Right Hand + Forearm gripping pistol grip!
 	var r_arm := Node3D.new()
 	_hands_root.add_child(r_arm)
 	var r_hand := MeshInstance3D.new()
 	var hbox := BoxMesh.new()
 	hbox.size = Vector3(0.068, 0.075, 0.088)
 	r_hand.mesh = hbox
-	r_hand.position = Vector3(0.012, -0.068, 0.035)
-	r_hand.rotation_degrees = Vector3(18, 0, 0)
+	r_hand.position = Vector3(0.012, -0.068, -0.025)
+	r_hand.rotation_degrees = Vector3(-16, 0, 0)
 	r_hand.material_override = skin_mat
 	r_arm.add_child(r_hand)
 
@@ -88,19 +114,18 @@ func _rebuild_first_person_hands() -> void:
 	var fbox := BoxMesh.new()
 	fbox.size = Vector3(0.082, 0.082, 0.28)
 	r_fore.mesh = fbox
-	r_fore.position = Vector3(0.065, -0.145, 0.175)
-	r_fore.rotation_degrees = Vector3(24, -14, 0)
+	r_fore.position = Vector3(0.068, -0.145, 0.135)
+	r_fore.rotation_degrees = Vector3(22, -14, 0)
 	r_fore.material_override = skin_mat if bare_forearm else sleeve_mat
 	r_arm.add_child(r_fore)
 
-	# Left Support Hand + Forearm gripping handguard (shown on two-handed rifles/SMGs/shotgun/bazooka!)
 	_left_arm = Node3D.new()
 	_hands_root.add_child(_left_arm)
 	var l_hand := MeshInstance3D.new()
 	var lhbox := BoxMesh.new()
 	lhbox.size = Vector3(0.068, 0.068, 0.092)
 	l_hand.mesh = lhbox
-	l_hand.position = Vector3(-0.015, -0.025, -0.22)
+	l_hand.position = Vector3(-0.015, -0.022, -0.25)
 	l_hand.material_override = skin_mat
 	_left_arm.add_child(l_hand)
 
@@ -108,7 +133,7 @@ func _rebuild_first_person_hands() -> void:
 	var lfbox := BoxMesh.new()
 	lfbox.size = Vector3(0.080, 0.080, 0.30)
 	l_fore.mesh = lfbox
-	l_fore.position = Vector3(-0.115, -0.115, -0.075)
+	l_fore.position = Vector3(-0.115, -0.115, -0.095)
 	l_fore.rotation_degrees = Vector3(20, 26, 0)
 	l_fore.material_override = skin_mat if bare_forearm else sleeve_mat
 	_left_arm.add_child(l_fore)
@@ -168,13 +193,33 @@ func trigger_fire_kick(amount: float, is_melee: bool) -> void:
 	if is_melee:
 		_melee_swing = 1.0
 	else:
-		_recoil_offset = minf(_recoil_offset + amount * 1.15, 0.14)
-		_recoil_pitch = minf(_recoil_pitch + amount * 2.2, 0.28)
-		_flash_timer = 0.045
+		_recoil_offset = minf(_recoil_offset + amount * 1.45, 0.18)
+		_recoil_pitch = minf(_recoil_pitch + amount * 2.75, 0.34)
+		_recoil_roll = randf_range(-1.0, 1.0) * amount * 0.95
+		_flash_timer = 0.052
 		if _muzzle_flash != null:
 			_muzzle_flash.visible = true
 			_muzzle_flash.rotation.z = randf() * TAU
+			_muzzle_flash.scale = Vector3.ONE * randf_range(0.88, 1.28)
 			_muzzle_light.visible = true
+		_spawn_shell_casing()
+
+
+func _spawn_shell_casing() -> void:
+	if DisplayServer.get_name() == "headless" or _shell_mesh == null or _current_weapon_id == "bazooka":
+		return
+	var casing := MeshInstance3D.new()
+	casing.mesh = _shell_mesh
+	casing.material_override = _shell_mat
+	casing.position = _weapon_holder.position + Vector3(0.045, 0.055, -0.05)
+	casing.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+	add_child(casing)
+	_shells.append({
+		"node": casing,
+		"vel": Vector3(randf_range(1.35, 2.25), randf_range(1.10, 1.85), randf_range(0.25, 0.85)),
+		"spin": Vector3(randf_range(-18.0, 18.0), randf_range(-18.0, 18.0), randf_range(-18.0, 18.0)),
+		"life": 0.42,
+	})
 
 
 func update_viewmodel(delta: float, move_speed: float, on_floor: bool, is_sliding: bool, ads_alpha: float, is_reloading: bool) -> void:
@@ -184,13 +229,32 @@ func update_viewmodel(delta: float, move_speed: float, on_floor: bool, is_slidin
 			_muzzle_flash.visible = false
 			_muzzle_light.visible = false
 
-	_recoil_offset = lerpf(_recoil_offset, 0.0, minf(1.0, delta * 15.0))
-	_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * 14.0))
-	_melee_swing = maxf(0.0, _melee_swing - delta * 4.8)
+	# Update ejected brass shell casings
+	var idx := _shells.size() - 1
+	while idx >= 0:
+		var s: Dictionary = _shells[idx]
+		var n: MeshInstance3D = s["node"]
+		s["life"] = float(s["life"]) - delta
+		if float(s["life"]) <= 0.0 or not is_instance_valid(n):
+			if is_instance_valid(n):
+				n.queue_free()
+			_shells.remove_at(idx)
+		else:
+			var vel: Vector3 = s["vel"]
+			vel.y -= 9.8 * delta
+			s["vel"] = vel
+			n.position += vel * delta
+			var sp: Vector3 = s["spin"]
+			n.rotation += sp * delta
+		idx -= 1
+
+	_recoil_offset = lerpf(_recoil_offset, 0.0, minf(1.0, delta * 16.5))
+	_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * 15.0))
+	_recoil_roll = lerpf(_recoil_roll, 0.0, minf(1.0, delta * 18.0))
+	_melee_swing = maxf(0.0, _melee_swing - delta * 5.0)
 	_reload_progress = lerpf(_reload_progress, 1.0 if is_reloading else 0.0, minf(1.0, delta * 11.0))
 	_sway_offset = _sway_offset.lerp(Vector2.ZERO, minf(1.0, delta * 12.0))
 
-	# Hide 3D sniper mesh when fully scoped in so the scope reticle view is crystal clear!
 	var hide_for_scope := (_current_weapon_id == "sniper_hunter" and ads_alpha > 0.72)
 	_weapon_holder.visible = not hide_for_scope
 
@@ -213,15 +277,15 @@ func update_viewmodel(delta: float, move_speed: float, on_floor: bool, is_slidin
 		target_pos.x -= swing_arc * 0.24
 		target_pos.z -= swing_arc * 0.24
 
-	position = position.lerp(target_pos, minf(1.0, delta * 20.0))
+	position = position.lerp(target_pos, minf(1.0, delta * 22.0))
 
 	var target_rot := Vector3.ZERO
 	target_rot.x = _recoil_pitch - _reload_progress * 0.58
 	target_rot.y = _sway_offset.x * 1.4
-	target_rot.z = (-0.16 if is_sliding else 0.0) * (1.0 - ads_alpha) - _reload_progress * 0.25
+	target_rot.z = _recoil_roll + (-0.16 if is_sliding else 0.0) * (1.0 - ads_alpha) - _reload_progress * 0.25
 	if _melee_swing > 0.0:
 		var swing_arc := sin(_melee_swing * PI)
 		target_rot.x -= swing_arc * 1.05
 		target_rot.y += swing_arc * 0.92
 
-	rotation = rotation.lerp(target_rot, minf(1.0, delta * 20.0))
+	rotation = rotation.lerp(target_rot, minf(1.0, delta * 22.0))

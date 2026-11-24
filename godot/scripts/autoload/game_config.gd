@@ -7,6 +7,7 @@ var mouse_sensitivity: float = 0.0020
 var ads_sensitivity_mult: float = 0.65
 var fov: float = 90.0
 var master_volume: float = 0.85
+var music_volume: float = 0.45
 var selected_character_id: String = "baso"
 var last_join_ip: String = "127.0.0.1"
 var last_join_port: int = 7777
@@ -34,7 +35,7 @@ const CHARACTERS := {
 		"melee": "dagger",
 		"ability_id": "vision_pulse",
 		"ability_name": "Impulso Visivo",
-		"ability_desc": "Rivela tutti i nemici attraverso i muri per tutta la squadra (6s)",
+		"ability_desc": "Rivela tutti i nemici attraverso i muri solo per te (6s)",
 		"ability_duration": 6.0,
 		"ability_charge_rate": 4.2,
 		"accent_color": Color(0.55, 0.78, 0.95),
@@ -172,6 +173,7 @@ const WEAPONS := {
 		"muzzle_z": -0.82,
 		"sfx": "sniper",
 		"recoil": 0.085,
+		"bullet_radius": 0.16,
 	},
 	"compact_smg": {
 		"id": "compact_smg",
@@ -264,6 +266,7 @@ const WEAPONS := {
 		"muzzle_z": -0.29,
 		"sfx": "pistol",
 		"recoil": 0.052,
+		"bullet_radius": 0.13,
 	},
 	"scimitar": {
 		"id": "scimitar",
@@ -333,6 +336,7 @@ const WEAPONS := {
 		"muzzle_z": -0.26,
 		"sfx": "pistol",
 		"recoil": 0.024,
+		"bullet_radius": 0.11,
 	},
 	"rainbow_bong": {
 		"id": "rainbow_bong",
@@ -402,6 +406,7 @@ const WEAPONS := {
 		"muzzle_z": -0.23,
 		"sfx": "pistol",
 		"recoil": 0.032,
+		"bullet_radius": 0.12,
 	},
 	"annihilator_50": {
 		"id": "annihilator_50",
@@ -426,6 +431,7 @@ const WEAPONS := {
 		"sfx": "sniper",
 		"recoil": 0.088,
 		"wallbang": true,
+		"bullet_radius": 0.17,
 	},
 	"brass_knuckles": {
 		"id": "brass_knuckles",
@@ -495,6 +501,7 @@ const WEAPONS := {
 		"muzzle_z": -0.36,
 		"sfx": "silenced",
 		"recoil": 0.020,
+		"bullet_radius": 0.12,
 	},
 	"taser_knife": {
 		"id": "taser_knife",
@@ -575,7 +582,6 @@ func _ready() -> void:
 
 
 func _ensure_input_bindings() -> void:
-	# Guarantee CTRL also triggers slide/crouch alongside SHIFT & C, and ESC/TAB work on every keyboard layout!
 	_add_key_to_action("slide", KEY_CTRL)
 	_add_key_to_action("slide", KEY_SHIFT)
 	_add_key_to_action("slide", KEY_C)
@@ -607,6 +613,7 @@ func load_settings() -> void:
 	ads_sensitivity_mult = clampf(float(cfg.get_value("controls", "ads_sensitivity_mult", ads_sensitivity_mult)), 0.15, 1.0)
 	fov = clampf(float(cfg.get_value("video", "fov", fov)), 70.0, 115.0)
 	master_volume = clampf(float(cfg.get_value("audio", "master_volume", master_volume)), 0.0, 1.0)
+	music_volume = clampf(float(cfg.get_value("audio", "music_volume", music_volume)), 0.0, 1.0)
 	last_join_ip = str(cfg.get_value("network", "last_ip", last_join_ip))
 	last_join_port = int(cfg.get_value("network", "last_port", last_join_port))
 
@@ -619,6 +626,7 @@ func save_settings() -> void:
 	cfg.set_value("controls", "ads_sensitivity_mult", ads_sensitivity_mult)
 	cfg.set_value("video", "fov", fov)
 	cfg.set_value("audio", "master_volume", master_volume)
+	cfg.set_value("audio", "music_volume", music_volume)
 	cfg.set_value("network", "last_ip", last_join_ip)
 	cfg.set_value("network", "last_port", last_join_port)
 	cfg.save(SETTINGS_PATH)
@@ -630,6 +638,8 @@ func apply_volume() -> void:
 	if bus >= 0:
 		AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(0.001, master_volume)))
 		AudioServer.set_bus_mute(bus, master_volume <= 0.001)
+	if AudioManager != null and AudioManager.has_method("update_music_volume"):
+		AudioManager.update_music_volume()
 
 
 func get_character(char_id: String) -> Dictionary:

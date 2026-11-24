@@ -41,10 +41,17 @@ var mags: Array[int] = [0, 0]
 var fire_cooldown: float = 0.0
 var is_reloading: bool = false
 var reload_timer: float = 0.0
+var reload_total_time: float = 1.5
 var burst_remaining: int = 0
 var burst_timer: float = 0.0
 var ads_alpha: float = 0.0
 var ads_held: bool = false
+
+# Visual weapon feedback (camera recoil spring + crosshair bloom)
+var recoil_bloom: float = 0.0
+var _cam_kick_pitch: float = 0.0
+var _cam_kick_yaw: float = 0.0
+var _cam_fov_punch: float = 0.0
 
 # Health regen
 var time_since_damage: float = 99.0
@@ -62,14 +69,17 @@ var cap_removed: bool = false
 var annihilator_active: bool = false
 var flash_timer: float = 0.0
 var rainbow_slow_timer: float = 0.0
-var vision_revealed_timer: float = 0.0
+
+# Overhead LOS cache
+var _los_check_timer: float = 0.0
+var _cached_visible_to_local: bool = false
 
 # Network sync
 var _net_target_pos: Vector3 = Vector3.ZERO
 var _net_target_yaw: float = 0.0
 var _net_target_pitch: float = 0.0
 var _net_anim_state: String = "Idle"
-var _sync_accum: float = -0.35
+var _sync_accum: float = 0.0
 
 # Child Nodes
 var head_pivot: Node3D
@@ -89,7 +99,7 @@ func initialize_player(p_id: int, p_name: String, p_char_id: String, p_team: int
 	char_id = p_char_id if GameConfig.CHARACTERS.has(p_char_id) else "baso"
 	team = p_team
 	is_bot = p_is_bot
-	var my_peer := 1 if NetworkManager.is_offline else multiplayer.get_unique_id()
+	var my_peer := NetworkManager.get_my_id()
 	is_local_human = (not is_bot) and (not NetworkManager.is_dedicated_server) and (player_id == my_peer)
 
 	var c := GameConfig.get_character(char_id)
@@ -104,7 +114,7 @@ func initialize_player(p_id: int, p_name: String, p_char_id: String, p_team: int
 func _ready() -> void:
 	collision_layer = 2
 	collision_mask = 1
-	floor_snap_length = 0.28
+	floor_snap_length = 0.32
 	floor_max_angle = deg_to_rad(52.0)
 
 	var cap_shape := CollisionShape3D.new()
@@ -136,7 +146,7 @@ func _ready() -> void:
 	visuals.set_script(vis_script)
 	add_child(visuals)
 
-	# Generous, clean non-overlapping Hitboxes covering full character silhouette (Y=0.06..1.82)
+	# Generous, clean non-overlapping Hitboxes covering full character silhouette
 	body_hitbox = Area3D.new()
 	body_hitbox.collision_layer = 4
 	body_hitbox.collision_mask = 0
@@ -144,7 +154,7 @@ func _ready() -> void:
 	body_hitbox.set_meta("is_head", false)
 	_body_col = CollisionShape3D.new()
 	var bshape := BoxShape3D.new()
-	bshape.size = Vector3(0.76, 1.30, 0.56)
+	bshape.size = Vector3(0.78, 1.30, 0.58)
 	_body_col.shape = bshape
 	_body_col.position = Vector3(0, 0.71, 0)
 	body_hitbox.add_child(_body_col)
@@ -157,7 +167,7 @@ func _ready() -> void:
 	head_hitbox.set_meta("is_head", true)
 	_head_col = CollisionShape3D.new()
 	var hshape := BoxShape3D.new()
-	hshape.size = Vector3(0.48, 0.46, 0.48)
+	hshape.size = Vector3(0.50, 0.48, 0.50)
 	_head_col.shape = hshape
 	_head_col.position = Vector3(0, 1.59, 0)
 	head_hitbox.add_child(_head_col)
@@ -174,7 +184,7 @@ func _ready() -> void:
 		camera.current = false
 		viewmodel.visible = false
 
-	if is_bot and (multiplayer.is_server() or NetworkManager.is_offline):
+	if is_bot and NetworkManager.is_server_authority():
 		var bot_script := load("res://scripts/player/bot_ai.gd")
 		_bot_ai = Node.new()
 		_bot_ai.set_script(bot_script)
@@ -197,7 +207,9 @@ func get_active_weapon_id() -> String:
 
 
 func _apply_weapon_slot(slot_idx: int) -> void:
-	current_slot = clampi(slot_idx, 0, 2)
+	var clamped := clampi(slot_idx, 0, 2)
+	var changed := (clamped != current_slot)
+	current_slot = clamped
 	is_reloading = false
 	reload_timer = 0.0
 	burst_remaining = 0
@@ -206,6 +218,8 @@ func _apply_weapon_slot(slot_idx: int) -> void:
 		viewmodel.set_weapon(wid)
 	if visuals != null:
 		visuals.set_equipped_weapon(wid, is_local_human)
+	if changed and is_bot and NetworkManager.is_server_authority() and not NetworkManager.is_offline:
+		NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_slot", [current_slot])
 
 
 func _is_gameplay_unpaused() -> bool:
@@ -218,7 +232,6 @@ func _is_gameplay_unpaused() -> bool:
 
 
 func _input(event: InputEvent) -> void:
-	# Handle mouse look in _input (BEFORE GUI) gated on unpaused state so aiming/scoping with RMB NEVER freezes!
 	if not is_local_human or not is_alive or not _is_gameplay_unpaused():
 		return
 	if event is InputEventMouseMotion:
@@ -245,7 +258,10 @@ func _switch_slot(new_slot: int) -> void:
 		return
 	_apply_weapon_slot(new_slot)
 	if not NetworkManager.is_offline:
-		_rpc_sync_slot.rpc(current_slot)
+		if NetworkManager.is_server_authority():
+			NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_slot", [current_slot])
+		elif NetworkManager.can_send_to_server():
+			NetworkManager.send_c2s_player_event("net_c2s_slot", [current_slot])
 
 
 func _physics_process(delta: float) -> void:
@@ -254,11 +270,11 @@ func _physics_process(delta: float) -> void:
 
 	flash_timer = maxf(0.0, flash_timer - delta)
 	rainbow_slow_timer = maxf(0.0, rainbow_slow_timer - delta)
-	vision_revealed_timer = maxf(0.0, vision_revealed_timer - delta)
 	scimitar_recall_timer = maxf(0.0, scimitar_recall_timer - delta)
+	recoil_bloom = lerpf(recoil_bloom, 0.0, minf(1.0, delta * 14.0))
 
 	if not is_alive:
-		if multiplayer.is_server() or NetworkManager.is_offline:
+		if NetworkManager.is_server_authority():
 			respawn_timer -= delta
 			if respawn_timer <= 0.0:
 				var world := get_tree().current_scene
@@ -266,7 +282,9 @@ func _physics_process(delta: float) -> void:
 					world.respawn_player(self)
 		return
 
-	var is_owner_sim := is_local_human or (is_bot and (multiplayer.is_server() or NetworkManager.is_offline))
+	# Server ticks ability charge/duration for ALL players too so server-side checks stay synced,
+	# while local human ticks locally for smooth HUD!
+	var is_owner_sim := is_local_human or (is_bot and NetworkManager.is_server_authority())
 	if is_owner_sim:
 		_tick_ability_and_status(delta)
 		if is_local_human:
@@ -277,8 +295,16 @@ func _physics_process(delta: float) -> void:
 			_sync_accum += delta
 			if _sync_accum >= 0.033:
 				_sync_accum = 0.0
-				_rpc_sync_transform.rpc(global_position, yaw, pitch, _compute_anim_state(), is_sliding)
+				var anim_st := _compute_anim_state()
+				if NetworkManager.is_server_authority():
+					NetworkManager.broadcast_s2c_transform(player_id, global_position, yaw, pitch, anim_st, is_sliding)
+				elif NetworkManager.can_send_to_server():
+					NetworkManager.send_c2s_transform(global_position, yaw, pitch, anim_st, is_sliding)
 	else:
+		if NetworkManager.is_server_authority() and not is_bot:
+			# Remote human player simulated on client, but server tracks ability timer & HP regen!
+			_tick_ability_and_status(delta)
+			_tick_health_regen(delta)
 		global_position = global_position.lerp(_net_target_pos, minf(1.0, delta * 18.0))
 		yaw = lerp_angle(yaw, _net_target_yaw, minf(1.0, delta * 18.0))
 		pitch = lerpf(pitch, _net_target_pitch, minf(1.0, delta * 18.0))
@@ -290,14 +316,22 @@ func _physics_process(delta: float) -> void:
 	var local_xray := _should_show_xray_to_local()
 	var anim_name := _compute_anim_state() if is_owner_sim else _net_anim_state
 	visuals.update_visual_state(delta, anim_name, is_upside_down, carpet_active, cap_removed, local_xray)
-	visuals.update_overhead_hp(hp / maxf(1.0, max_hp))
+	if not is_local_human:
+		var is_enemy := _is_enemy_of_local()
+		var show_tag := _should_show_overhead_tag(delta, is_enemy, local_xray)
+		visuals.update_overhead_hp(hp / maxf(1.0, max_hp), is_enemy, show_tag)
 
 	if is_local_human:
+		_cam_kick_pitch = lerpf(_cam_kick_pitch, 0.0, minf(1.0, delta * 17.5))
+		_cam_kick_yaw = lerpf(_cam_kick_yaw, 0.0, minf(1.0, delta * 19.0))
+		_cam_fov_punch = lerpf(_cam_fov_punch, 0.0, minf(1.0, delta * 16.0))
+		camera.rotation = Vector3(_cam_kick_pitch, _cam_kick_yaw, 0.0)
+
 		var w := GameConfig.get_weapon(get_active_weapon_id())
 		var target_ads := 1.0 if (ads_held and not bool(w.get("is_melee", false)) and not is_reloading) else 0.0
 		ads_alpha = lerpf(ads_alpha, target_ads, minf(1.0, delta * 18.0))
-		var target_fov := lerpf(GameConfig.fov, GameConfig.fov * float(w.get("ads_fov_mult", 0.78)), ads_alpha)
-		camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 18.0))
+		var target_fov := lerpf(GameConfig.fov, GameConfig.fov * float(w.get("ads_fov_mult", 0.78)), ads_alpha) + _cam_fov_punch
+		camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 22.0))
 		var horiz_speed := Vector2(velocity.x, velocity.z).length()
 		viewmodel.update_viewmodel(delta, horiz_speed, is_on_floor(), is_sliding, ads_alpha, is_reloading)
 
@@ -318,13 +352,12 @@ func _tick_ability_and_status(delta: float) -> void:
 
 
 func _tick_health_regen(delta: float) -> void:
-	if not (multiplayer.is_server() or NetworkManager.is_offline):
+	if not NetworkManager.is_server_authority():
 		return
 	time_since_damage += delta
 	if time_since_damage >= 4.2 and hp < max_hp:
 		hp = minf(max_hp, hp + 15.0 * delta)
-		if not NetworkManager.is_offline:
-			_rpc_sync_hp.rpc(hp)
+		_broadcast_hp_sync()
 
 
 func _process_human_input(delta: float) -> void:
@@ -359,14 +392,6 @@ func _process_human_input(delta: float) -> void:
 
 
 func apply_krunker_movement(delta: float, input_dir: Vector2, just_jump: bool, hold_jump: bool, hold_slide: bool) -> void:
-	"""
-	Authentic Krunker movement & Slide-Hop physics:
-	- Ground run speed is crisp and controllable (~5.9 m/s).
-	- Jump buffering + hold-SPACE auto-bunny-hop ensures effortless jump timing.
-	- Holding SHIFT / CTRL / C in the air and landing triggers a smooth Krunker Slide that curves
-	  velocity toward camera look direction and grants a controlled +13% speed boost up to 1.62x base speed.
-	- Jumping during a slide launches into the next hop preserving full momentum!
-	"""
 	if just_jump:
 		_jump_buffer = 0.14
 	else:
@@ -406,38 +431,32 @@ func apply_krunker_movement(delta: float, input_dir: Vector2, just_jump: bool, h
 
 	var just_landed := on_floor_now and not _was_on_floor
 
-	# --- SLIDE / CROUCH STATE ---
 	if on_floor_now and hold_slide:
 		if not is_sliding:
 			is_sliding = true
 			slide_time = 0.0
 			var entry_spd := maxf(horiz.length(), _air_peak_horiz if just_landed else horiz.length())
 			if just_landed and entry_spd > base_spd * 0.65:
-				# Krunker Landing Slide-Hop Boost! Curves smoothly toward look direction!
 				var steer_dir := forward if wish_dir.length_squared() < 0.01 else wish_dir
 				var cur_dir := horiz.normalized() if horiz.length() > 0.5 else steer_dir
 				var blended_dir := cur_dir.slerp(steer_dir, 0.62).normalized()
 				var boosted := clampf(entry_spd * 1.13, base_spd * 1.10, max_bhop_spd)
 				horiz = blended_dir * boosted
 			elif entry_spd > base_spd * 0.80:
-				# Ground slide burst
 				var sdir := wish_dir if wish_dir.length_squared() > 0.01 else forward
 				horiz = sdir * minf(entry_spd * 1.08, max_bhop_spd)
 		else:
 			slide_time += delta
-			# Allow smooth camera steering during the first 0.35s of slide (Krunker corner drift!)
 			if slide_time < 0.38 and horiz.length() > base_spd * 0.6:
 				var target_dir := forward if wish_dir.length_squared() < 0.01 else wish_dir
 				var spd := horiz.length()
 				horiz = horiz.normalized().slerp(target_dir, minf(1.0, delta * 7.5)).normalized() * spd
-			# Gradual slide friction after 0.28s if player doesn't jump
 			if slide_time > 0.28:
 				horiz = horiz.move_toward(wish_dir * (base_spd * 0.55), 11.0 * delta)
 	else:
 		is_sliding = false
 		slide_time = 0.0
 
-	# --- JUMP & BUNNY-HOP ---
 	var wants_bhop := (_jump_buffer > 0.0) or (hold_jump and on_floor_now and not carpet_active)
 	if wants_bhop and (on_floor_now or _coyote_timer > 0.0):
 		_jump_buffer = 0.0
@@ -445,7 +464,6 @@ func apply_krunker_movement(delta: float, input_dir: Vector2, just_jump: bool, h
 		velocity.y = JUMP_VEL
 		var hop_spd := maxf(horiz.length(), _air_peak_horiz * 0.98 if just_landed else 0.0)
 		if is_sliding:
-			# Slide-hop launch: steers cleanly toward camera/wish dir and keeps full boosted speed!
 			is_sliding = false
 			slide_time = 0.0
 			var launch_dir := wish_dir if wish_dir.length_squared() > 0.01 else forward
@@ -453,7 +471,6 @@ func apply_krunker_movement(delta: float, input_dir: Vector2, just_jump: bool, h
 				launch_dir = horiz.normalized().slerp(launch_dir, 0.55).normalized()
 			horiz = launch_dir * clampf(maxf(hop_spd, base_spd * 1.08), base_spd, max_bhop_spd)
 		elif just_landed and hop_spd > base_spd:
-			# Pure bunny-hop preserves momentum smoothly (tiny 2% decay if not sliding)
 			var bdir := wish_dir if wish_dir.length_squared() > 0.01 else horiz.normalized()
 			horiz = horiz.normalized().slerp(bdir, 0.35).normalized() * clampf(hop_spd * 0.99, base_spd, max_bhop_spd)
 		on_floor_now = false
@@ -465,7 +482,6 @@ func apply_krunker_movement(delta: float, input_dir: Vector2, just_jump: bool, h
 			var accel := 42.0 if wish_dir.length_squared() > 0.01 else 36.0
 			horiz = horiz.move_toward(target_v, accel * delta)
 	else:
-		# Airborne physics + NIMA Flying Carpet hover + Source/Krunker air strafe!
 		if carpet_active and hold_jump:
 			velocity.y = lerpf(velocity.y, 5.8, minf(1.0, delta * 9.0))
 		else:
@@ -475,7 +491,6 @@ func apply_krunker_movement(delta: float, input_dir: Vector2, just_jump: bool, h
 			var current_spd := horiz.length()
 			var cap := maxf(current_spd, base_spd * (1.16 if carpet_active else 1.02))
 			cap = minf(cap, max_bhop_spd)
-			# Quake/Krunker directional air-control: turning gently with A/D curves velocity without losing speed!
 			var proj := horiz.dot(wish_dir)
 			var add_spd := cap - proj
 			if add_spd > 0.0:
@@ -489,7 +504,6 @@ func apply_krunker_movement(delta: float, input_dir: Vector2, just_jump: bool, h
 	_was_on_floor = is_on_floor()
 	move_and_slide()
 
-	# Smooth crouch/slide camera eye height
 	var crouch_visual := is_sliding or (hold_slide and not is_on_floor() and not carpet_active)
 	var target_eye := EYE_HEIGHT_SLIDE if crouch_visual else EYE_HEIGHT_STAND
 	head_pivot.position.y = lerpf(head_pivot.position.y, target_eye, minf(1.0, delta * 18.0))
@@ -527,7 +541,8 @@ func start_reload() -> void:
 	if mags[current_slot] >= max_mag:
 		return
 	is_reloading = true
-	reload_timer = float(w.get("reload_time", 1.5))
+	reload_total_time = maxf(0.1, float(w.get("reload_time", 1.5)))
+	reload_timer = reload_total_time
 	if is_local_human:
 		AudioManager.play_2d("reload", 0.03)
 
@@ -566,26 +581,34 @@ func _execute_single_shot(wid: String) -> void:
 	var origin := head_pivot.global_position
 	var forward := -head_pivot.global_transform.basis.z
 	var muzzle_pos := origin + forward * 0.5 + Vector3(0, -0.12, 0)
+	var rec := float(w.get("recoil", 0.025))
 
 	if is_local_human:
-		AudioManager.play_2d(str(w.get("sfx", "rifle")), 0.05)
-		viewmodel.trigger_fire_kick(float(w.get("recoil", 0.03)), is_melee)
+		AudioManager.play_2d(str(w.get("sfx", "rifle")), 0.045, 1.0)
+		viewmodel.trigger_fire_kick(rec, is_melee)
 		muzzle_pos = viewmodel.get_muzzle_global_position()
-		pitch = clampf(pitch + float(w.get("recoil", 0.02)) * 0.18, deg_to_rad(-87.0), deg_to_rad(87.0))
+		if not is_melee:
+			# Crisp visual camera kick + FOV punch that springs smoothly back to center!
+			_cam_kick_pitch = minf(_cam_kick_pitch + rec * 0.55, 0.095)
+			_cam_kick_yaw = clampf(_cam_kick_yaw + randf_range(-1.0, 1.0) * rec * 0.16, -0.04, 0.04)
+			_cam_fov_punch = minf(_cam_fov_punch + rec * 22.0, 3.2)
+			recoil_bloom = minf(1.0, recoil_bloom + clampf(rec * 9.0, 0.18, 0.75))
+			pitch = clampf(pitch + rec * 0.08, deg_to_rad(-87.0), deg_to_rad(87.0))
 	else:
 		AudioManager.play_3d(str(w.get("sfx", "rifle")), origin, 0.06, 65.0)
 
 	if bool(w.get("is_rocket", false)):
-		if NetworkManager.is_offline:
-			_spawn_rocket(origin + forward * 0.9, forward)
-		else:
-			_rpc_spawn_rocket.rpc_id(1, origin + forward * 0.9, forward)
+		var r_pos := origin + forward * 0.9
+		if NetworkManager.is_server_authority():
+			_server_fire_rocket(r_pos, forward)
+		elif NetworkManager.can_send_to_server():
+			NetworkManager.send_c2s_player_event("net_c2s_rocket", [r_pos, forward])
 		return
 
 	var spread := lerpf(float(w.get("spread", 0.01)), float(w.get("ads_spread", 0.002)), ads_alpha)
 	var pellets := int(w.get("pellets", 1))
-	var dirs: Array[Vector3] = []
-	for i in range(pellets):
+	var dirs := PackedVector3Array()
+	for _i in range(pellets):
 		var d := forward
 		if spread > 0.0001:
 			var rx := randfn(0.0, spread)
@@ -593,25 +616,71 @@ func _execute_single_shot(wid: String) -> void:
 			d = (forward + head_pivot.global_transform.basis.x * rx + head_pivot.global_transform.basis.y * ry).normalized()
 		dirs.append(d)
 
-	if NetworkManager.is_offline:
+	if NetworkManager.is_server_authority():
 		_server_process_hitscan(origin, muzzle_pos, dirs, wid)
-	elif is_bot and multiplayer.is_server():
-		_server_process_hitscan(origin, muzzle_pos, dirs, wid)
-	else:
-		_rpc_request_fire.rpc_id(1, origin, muzzle_pos, dirs, wid)
+	elif NetworkManager.can_send_to_server():
+		NetworkManager.send_c2s_player_event("net_c2s_fire", [origin, muzzle_pos, dirs, wid])
 
 
-@rpc("any_peer", "call_local", "reliable")
-func _rpc_request_fire(origin: Vector3, muzzle_pos: Vector3, dirs: Array, wid: String) -> void:
-	if not multiplayer.is_server():
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if sender != 0 and sender != player_id:
+func net_c2s_fire(origin: Vector3, muzzle_pos: Vector3, dirs: PackedVector3Array, wid: String) -> void:
+	if not is_inside_tree() or not NetworkManager.match_active or not NetworkManager.is_server_authority():
 		return
 	_server_process_hitscan(origin, muzzle_pos, dirs, wid)
 
 
-func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: Array, wid: String) -> void:
+func _find_forgiving_enemy_hit(space: PhysicsDirectSpaceState3D, origin: Vector3, dir: Vector3, max_dist: float, radius: float, exclude_rids: Array[RID]) -> Dictionary:
+	"""
+	Slightly enlarges effective enemy hitboxes for Sniper & Pistols (`bullet_radius`)
+	using a parallel multi-ray cylinder around `dir` (respecting walls & prioritizing headshots).
+	"""
+	var up_ref := Vector3.UP if absf(dir.y) < 0.94 else Vector3.RIGHT
+	var right := dir.cross(up_ref).normalized()
+	var up := right.cross(dir).normalized()
+
+	var best_hit: Dictionary = {}
+	var best_is_head := false
+	var best_offset_r := 999.0
+
+	for ring_scale in [0.52, 1.0]:
+		var r := radius * float(ring_scale)
+		for k in range(8):
+			var ang := k * (TAU / 8.0)
+			var off := (right * cos(ang) + up * sin(ang)) * r
+			var from_p := origin + off * 0.25
+			var to_p := origin + dir * max_dist + off
+			var q := PhysicsRayQueryParameters3D.create(from_p, to_p)
+			q.collision_mask = 1 | 4
+			q.collide_with_areas = true
+			q.collide_with_bodies = true
+			q.exclude = exclude_rids
+			var h := space.intersect_ray(q)
+			if h.is_empty():
+				continue
+			var col: Object = h["collider"]
+			if col is Area3D and col.has_meta("player_id"):
+				var tid := int(col.get_meta("player_id"))
+				if tid == player_id:
+					continue
+				# Verify direct wall-free LOS from shooter eye to hit point so shots never curve around cover!
+				var hpos: Vector3 = h["position"]
+				var los_q := PhysicsRayQueryParameters3D.create(origin, hpos)
+				los_q.collision_mask = 1
+				los_q.collide_with_areas = false
+				los_q.collide_with_bodies = true
+				los_q.exclude = exclude_rids
+				if not space.intersect_ray(los_q).is_empty():
+					continue
+				var is_hd := bool(col.get_meta("is_head"))
+				if best_hit.is_empty() or (is_hd and not best_is_head) or (is_hd == best_is_head and r < best_offset_r):
+					best_hit = h
+					best_is_head = is_hd
+					best_offset_r = r
+		if not best_hit.is_empty() and best_is_head:
+			break
+	return best_hit
+
+
+func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: PackedVector3Array, wid: String) -> void:
 	if not is_alive:
 		return
 	var w := GameConfig.get_weapon(wid)
@@ -620,9 +689,11 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: Array, 
 	var base_dmg := float(w.get("damage", 25.0)) * damage_mult
 	var head_mult := float(w.get("head_mult", 1.5))
 	var wallbang := bool(w.get("wallbang", false))
+	var bullet_radius := float(w.get("bullet_radius", 0.0))
 	var w_name := str(w.get("name", wid))
 	var space := get_world_3d().direct_space_state
 	var world := get_tree().current_scene
+	var exclude_rids: Array[RID] = [body_hitbox.get_rid(), head_hitbox.get_rid(), get_rid()]
 
 	var total_dmg_dealt: float = 0.0
 	var last_hit_pos: Vector3 = origin
@@ -631,7 +702,7 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: Array, 
 	var any_kill := false
 
 	for d in dirs:
-		var dir := (d as Vector3).normalized()
+		var dir := d.normalized()
 		var end_pos := origin + dir * max_range
 		var hit_pos := end_pos
 		var hit_player := false
@@ -640,9 +711,19 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: Array, 
 		query.collision_mask = 1 | 4
 		query.collide_with_areas = true
 		query.collide_with_bodies = true
-		query.exclude = [body_hitbox.get_rid(), head_hitbox.get_rid(), get_rid()]
+		query.exclude = exclude_rids
 
 		var res := space.intersect_ray(query)
+		var resolved_col: Object = res.get("collider", null) if not res.is_empty() else null
+
+		# Precision Sniper & Pistol slight hitbox forgiveness if center ray grazed past enemy!
+		if bullet_radius > 0.005 and not (resolved_col is Area3D and resolved_col.has_meta("player_id")):
+			var max_probe_d := origin.distance_to(res["position"]) + 0.35 if not res.is_empty() else max_range
+			var forgive_res := _find_forgiving_enemy_hit(space, origin, dir, minf(max_range, max_probe_d), bullet_radius, exclude_rids)
+			if not forgive_res.is_empty():
+				res = forgive_res
+				resolved_col = res["collider"]
+
 		if not res.is_empty():
 			hit_pos = res["position"]
 			var col: Object = res["collider"]
@@ -651,7 +732,7 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: Array, 
 				var target_id := int(col.get_meta("player_id"))
 				var is_head := bool(col.get_meta("is_head"))
 				var dmg := base_dmg * (head_mult if is_head else 1.0)
-				if world != null and world.has_method("damage_player_by_id"):
+				if world != null and world.has_method("damage_player_by_id_detailed"):
 					var outcome: Dictionary = world.damage_player_by_id_detailed(target_id, dmg, player_id, team, w_name, is_head)
 					if bool(outcome.get("valid_hit", false)):
 						any_hit = true
@@ -667,7 +748,7 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: Array, 
 				q2.collision_mask = 1 | 4
 				q2.collide_with_areas = true
 				q2.collide_with_bodies = true
-				q2.exclude = [body_hitbox.get_rid(), head_hitbox.get_rid(), get_rid()]
+				q2.exclude = exclude_rids
 				var res2 := space.intersect_ray(q2)
 				if not res2.is_empty():
 					hit_pos = res2["position"]
@@ -689,96 +770,107 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: Array, 
 									any_kill = true
 
 		if not is_melee:
-			var tracer_col := Color(1.0, 0.82, 0.25) if wallbang else Color(1.0, 0.94, 0.70)
+			var tracer_col := Color(1.0, 0.82, 0.22) if (wallbang or wid == "sniper_hunter") else Color(1.0, 0.94, 0.68)
 			var did_impact := not res.is_empty()
-			if NetworkManager.is_offline:
-				_rpc_spawn_tracer(muzzle_pos, hit_pos, tracer_col, wid, did_impact, hit_player)
-			else:
-				_rpc_spawn_tracer.rpc(muzzle_pos, hit_pos, tracer_col, wid, did_impact, hit_player)
+			_spawn_tracer_local(muzzle_pos, hit_pos, tracer_col, wid, did_impact, hit_player)
+			if not NetworkManager.is_offline:
+				NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_tracer", [muzzle_pos, hit_pos, tracer_col, wid, did_impact, hit_player], 0, true)
 
 	if any_hit and not is_bot:
 		var dmg_int := maxi(1, int(roundf(total_dmg_dealt)))
-		if NetworkManager.is_offline or player_id == 1:
-			_rpc_notify_hit(dmg_int, last_hit_pos, any_headshot, any_kill)
-		else:
-			_rpc_notify_hit.rpc_id(player_id, dmg_int, last_hit_pos, any_headshot, any_kill)
+		server_notify_shooter_hit(dmg_int, last_hit_pos, any_headshot, any_kill)
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_notify_hit(dmg_int: int, hit_pos: Vector3, is_hs: bool, killed: bool) -> void:
+func server_notify_shooter_hit(dmg_int: int, hit_pos: Vector3, is_hs: bool, killed: bool) -> void:
+	if is_bot:
+		return
+	if NetworkManager.is_offline or player_id == 1:
+		_on_local_hit_feedback(dmg_int, hit_pos, is_hs, killed)
+	elif NetworkManager.is_peer_world_ready(player_id):
+		NetworkManager.send_s2c_player_event(player_id, player_id, "net_s2c_notify_hit", [dmg_int, hit_pos, is_hs, killed])
+
+
+func net_s2c_notify_hit(dmg_int: int, hit_pos: Vector3, is_hs: bool, killed: bool) -> void:
+	_on_local_hit_feedback(dmg_int, hit_pos, is_hs, killed)
+
+
+func _on_local_hit_feedback(dmg_int: int, hit_pos: Vector3, is_hs: bool, killed: bool) -> void:
 	if not is_local_human:
 		return
-	AudioManager.play_2d("headshot" if is_hs else "hitmarker", 0.03, 2.0)
+	AudioManager.play_2d("headshot" if is_hs else "hitmarker", 0.02, 2.5)
 	if killed:
-		AudioManager.play_2d("kill", 0.02, 2.5)
+		AudioManager.play_2d("kill", 0.02, 3.0)
 	local_hit_confirmed.emit(dmg_int, hit_pos, is_hs, killed)
 
 
-@rpc("authority", "call_local", "unreliable")
-func _rpc_spawn_tracer(start_pos: Vector3, end_pos: Vector3, col: Color, wid: String, did_impact: bool, hit_enemy: bool) -> void:
+func net_s2c_tracer(start_pos: Vector3, end_pos: Vector3, col: Color, wid: String, did_impact: bool, hit_enemy: bool) -> void:
+	_spawn_tracer_local(start_pos, end_pos, col, wid, did_impact, hit_enemy)
+
+
+func _spawn_tracer_local(start_pos: Vector3, end_pos: Vector3, col: Color, wid: String, did_impact: bool, hit_enemy: bool) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	if not is_local_human:
 		var w := GameConfig.get_weapon(wid)
-		AudioManager.play_3d(str(w.get("sfx", "rifle")), start_pos, 0.06, 65.0, -3.0)
+		AudioManager.play_3d(str(w.get("sfx", "rifle")), start_pos, 0.06, 65.0, -2.5)
 	var root := get_tree().current_scene
 	if root == null:
 		return
 
 	var dist := start_pos.distance_to(end_pos)
-	if dist >= 0.6:
+	if dist >= 0.55:
 		var line := MeshInstance3D.new()
 		var box := BoxMesh.new()
-		box.size = Vector3(0.026, 0.026, dist)
+		var thick := 0.038 if wid == "sniper_hunter" or wid == "annihilator_50" else 0.026
+		box.size = Vector3(thick, thick, dist)
 		line.mesh = box
 		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.albedo_color = col
-		mat.emission_enabled = true
-		mat.emission = col
-		mat.emission_energy_multiplier = 2.4
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		line.material_override = mat
 		root.add_child(line)
 		line.global_position = start_pos.lerp(end_pos, 0.5)
 		line.look_at(end_pos, Vector3.UP)
 		var tw := line.create_tween()
-		tw.tween_property(mat, "albedo_color:a", 0.0, 0.085)
+		tw.tween_property(mat, "albedo_color:a", 0.0, 0.11 if wid == "sniper_hunter" else 0.075)
 		tw.tween_callback(line.queue_free)
 
 	if did_impact:
 		var spark := MeshInstance3D.new()
 		var sbox := BoxMesh.new()
-		sbox.size = Vector3.ONE * (0.18 if hit_enemy else 0.12)
+		sbox.size = Vector3.ONE * (0.20 if hit_enemy else 0.12)
 		spark.mesh = sbox
 		var smat := StandardMaterial3D.new()
-		var scol := Color(1.0, 0.22, 0.18, 0.92) if hit_enemy else Color(1.0, 0.85, 0.42, 0.88)
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var scol := Color(1.0, 0.20, 0.16, 0.95) if hit_enemy else Color(1.0, 0.86, 0.42, 0.90)
 		smat.albedo_color = scol
-		smat.emission_enabled = true
-		smat.emission = scol
-		smat.emission_energy_multiplier = 2.8
 		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		spark.material_override = smat
 		root.add_child(spark)
 		spark.global_position = end_pos
 		var stw := spark.create_tween()
 		stw.set_parallel(true)
-		stw.tween_property(spark, "scale", Vector3.ONE * 2.2, 0.14)
+		stw.tween_property(spark, "scale", Vector3.ONE * 2.4, 0.14)
 		stw.tween_property(smat, "albedo_color:a", 0.0, 0.14)
 		stw.chain().tween_callback(spark.queue_free)
 
 
-@rpc("any_peer", "call_local", "reliable")
-func _rpc_spawn_rocket(pos: Vector3, dir: Vector3) -> void:
-	if not multiplayer.is_server():
+func net_c2s_rocket(pos: Vector3, dir: Vector3) -> void:
+	if not is_inside_tree() or not NetworkManager.match_active or not NetworkManager.is_server_authority():
 		return
-	if NetworkManager.is_offline:
-		_spawn_rocket(pos, dir)
-	else:
-		_rpc_client_spawn_rocket.rpc(pos, dir)
+	_server_fire_rocket(pos, dir)
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_client_spawn_rocket(pos: Vector3, dir: Vector3) -> void:
+func _server_fire_rocket(pos: Vector3, dir: Vector3) -> void:
+	_spawn_rocket(pos, dir)
+	if not NetworkManager.is_offline:
+		NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_spawn_rocket", [pos, dir])
+
+
+func net_s2c_spawn_rocket(pos: Vector3, dir: Vector3) -> void:
+	if not is_inside_tree() or not NetworkManager.match_active:
+		return
 	_spawn_rocket(pos, dir)
 
 
@@ -811,19 +903,16 @@ func try_activate_ability() -> void:
 	if ability_charge < 100.0 or ability_active_timer > 0.0:
 		return
 
-	if NetworkManager.is_offline:
+	if NetworkManager.is_server_authority():
 		_server_activate_ability()
-	elif is_bot and multiplayer.is_server():
-		_server_activate_ability()
-	else:
-		_rpc_request_ability.rpc_id(1)
+	elif NetworkManager.can_send_to_server():
+		NetworkManager.send_c2s_player_event("net_c2s_ability", [])
 
 
-@rpc("any_peer", "call_local", "reliable")
-func _rpc_request_ability() -> void:
-	if not multiplayer.is_server():
+func net_c2s_ability() -> void:
+	if not is_inside_tree() or not NetworkManager.match_active or not NetworkManager.is_server_authority():
 		return
-	if ability_charge >= 100.0 and ability_active_timer <= 0.0 and is_alive:
+	if ability_charge >= 95.0 and ability_active_timer <= 0.0 and is_alive:
 		_server_activate_ability()
 
 
@@ -834,18 +923,22 @@ func _server_activate_ability() -> void:
 	ability_active_timer = float(c["ability_duration"])
 	var aid := str(c["ability_id"])
 
-	if NetworkManager.is_offline:
-		_rpc_apply_ability(aid, ability_active_timer)
-	else:
-		_rpc_apply_ability.rpc(aid, ability_active_timer)
+	_apply_ability_local(aid, ability_active_timer)
+	if not NetworkManager.is_offline:
+		NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_apply_ability", [aid, ability_active_timer])
 
 	var world := get_tree().current_scene
 	if world != null and world.has_method("trigger_ability_server_effect"):
 		world.trigger_ability_server_effect(self, aid)
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_apply_ability(aid: String, duration: float) -> void:
+func net_s2c_apply_ability(aid: String, duration: float) -> void:
+	if not is_inside_tree() or not NetworkManager.match_active:
+		return
+	_apply_ability_local(aid, duration)
+
+
+func _apply_ability_local(aid: String, duration: float) -> void:
 	ability_charge = 0.0
 	ability_ready_notified = false
 	ability_active_timer = duration
@@ -874,15 +967,19 @@ func _rpc_apply_ability(aid: String, duration: float) -> void:
 
 func _end_ability() -> void:
 	ability_active_timer = 0.0
-	if NetworkManager.is_offline or multiplayer.is_server():
-		if NetworkManager.is_offline:
-			_rpc_end_ability()
-		else:
-			_rpc_end_ability.rpc()
+	if NetworkManager.is_server_authority():
+		_end_ability_local()
+		if not NetworkManager.is_offline:
+			NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_end_ability", [])
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_end_ability() -> void:
+func net_s2c_end_ability() -> void:
+	if not is_inside_tree():
+		return
+	_end_ability_local()
+
+
+func _end_ability_local() -> void:
 	ability_active_timer = 0.0
 	is_upside_down = false
 	carpet_active = false
@@ -899,23 +996,25 @@ func _throw_nima_scimitar() -> void:
 	if is_local_human:
 		AudioManager.play_2d("melee", 0.06)
 		viewmodel.trigger_fire_kick(0.05, true)
-	if NetworkManager.is_offline:
-		_spawn_scimitar(origin, dir)
-	elif is_bot and multiplayer.is_server():
-		_rpc_client_spawn_scimitar.rpc(origin, dir)
-	else:
-		_rpc_request_scimitar.rpc_id(1, origin, dir)
+	if NetworkManager.is_server_authority():
+		_server_fire_scimitar(origin, dir)
+	elif NetworkManager.can_send_to_server():
+		NetworkManager.send_c2s_player_event("net_c2s_scimitar", [origin, dir])
 
 
-@rpc("any_peer", "call_local", "reliable")
-func _rpc_request_scimitar(pos: Vector3, dir: Vector3) -> void:
-	if not multiplayer.is_server() or not carpet_active:
+func net_c2s_scimitar(pos: Vector3, dir: Vector3) -> void:
+	if not is_inside_tree() or not NetworkManager.match_active or not NetworkManager.is_server_authority() or not carpet_active:
 		return
-	_rpc_client_spawn_scimitar.rpc(pos, dir)
+	_server_fire_scimitar(pos, dir)
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_client_spawn_scimitar(pos: Vector3, dir: Vector3) -> void:
+func _server_fire_scimitar(pos: Vector3, dir: Vector3) -> void:
+	_spawn_scimitar(pos, dir)
+	if not NetworkManager.is_offline:
+		NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_spawn_scimitar", [pos, dir])
+
+
+func net_s2c_spawn_scimitar(pos: Vector3, dir: Vector3) -> void:
 	_spawn_scimitar(pos, dir)
 
 
@@ -988,8 +1087,19 @@ func _spawn_rainbow_cloud_fx() -> void:
 	tw.chain().tween_callback(fx.queue_free)
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_apply_status_effect(effect_name: String, duration: float) -> void:
+func server_apply_targeted_status(effect_name: String, duration: float) -> void:
+	# Applies status effect ONLY to this victim (bot on server, host locally, or specific remote client)!
+	if is_bot or NetworkManager.is_offline or player_id == 1:
+		_apply_status_effect_local(effect_name, duration)
+	elif NetworkManager.is_peer_world_ready(player_id):
+		NetworkManager.send_s2c_player_event(player_id, player_id, "net_s2c_status_effect", [effect_name, duration])
+
+
+func net_s2c_status_effect(effect_name: String, duration: float) -> void:
+	_apply_status_effect_local(effect_name, duration)
+
+
+func _apply_status_effect_local(effect_name: String, duration: float) -> void:
 	match effect_name:
 		"flash":
 			flash_timer = maxf(flash_timer, duration)
@@ -997,8 +1107,6 @@ func _rpc_apply_status_effect(effect_name: String, duration: float) -> void:
 				AudioManager.play_2d("flashbang", 0.04)
 		"rainbow_slow":
 			rainbow_slow_timer = maxf(rainbow_slow_timer, duration)
-		"vision_reveal":
-			vision_revealed_timer = maxf(vision_revealed_timer, duration)
 
 
 # ==============================================================================
@@ -1030,17 +1138,13 @@ func server_take_damage_detailed(raw_amount: float, attacker_id: int, weapon_nam
 		is_alive = false
 		respawn_timer = 3.0
 		_end_ability()
-		if NetworkManager.is_offline:
-			_rpc_on_died()
-		else:
-			_rpc_on_died.rpc()
+		net_s2c_died()
+		if not NetworkManager.is_offline:
+			NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_died", [])
 		NetworkManager.record_kill(attacker_id, player_id, weapon_name, is_headshot)
 		return {"valid_hit": true, "actual_damage": dmg, "killed": true}
 	else:
-		if NetworkManager.is_offline:
-			_rpc_sync_hp(hp)
-		else:
-			_rpc_sync_hp.rpc(hp)
+		_broadcast_hp_sync()
 		return {"valid_hit": true, "actual_damage": dmg, "killed": false}
 
 
@@ -1049,13 +1153,16 @@ func server_take_damage(raw_amount: float, attacker_id: int, weapon_name: String
 	return bool(res["killed"])
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_sync_hp(new_hp: float) -> void:
+func _broadcast_hp_sync() -> void:
+	if not NetworkManager.is_offline and NetworkManager.is_server_authority():
+		NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_sync_hp", [hp])
+
+
+func net_s2c_sync_hp(new_hp: float) -> void:
 	hp = new_hp
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_on_died() -> void:
+func net_s2c_died() -> void:
 	is_alive = false
 	hp = 0.0
 	is_upside_down = false
@@ -1070,8 +1177,13 @@ func _rpc_on_died() -> void:
 	head_hitbox.monitorable = false
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_on_respawn(spawn_pos: Vector3, spawn_yaw: float) -> void:
+func server_respawn_at(spawn_pos: Vector3, spawn_yaw: float) -> void:
+	net_s2c_respawn(spawn_pos, spawn_yaw)
+	if not NetworkManager.is_offline and NetworkManager.is_server_authority():
+		NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_respawn", [spawn_pos, spawn_yaw])
+
+
+func net_s2c_respawn(spawn_pos: Vector3, spawn_yaw: float) -> void:
 	is_alive = true
 	hp = max_hp
 	time_since_damage = 99.0
@@ -1079,7 +1191,6 @@ func _rpc_on_respawn(spawn_pos: Vector3, spawn_yaw: float) -> void:
 	_air_peak_horiz = 0.0
 	flash_timer = 0.0
 	rainbow_slow_timer = 0.0
-	vision_revealed_timer = 0.0
 	global_position = spawn_pos
 	_net_target_pos = spawn_pos
 	velocity = Vector3.ZERO
@@ -1095,7 +1206,7 @@ func _rpc_on_respawn(spawn_pos: Vector3, spawn_yaw: float) -> void:
 
 
 # ==============================================================================
-# NETWORK TRANSFORM & VISUAL STATE SYNC
+# NETWORK TRANSFORM, WEAPON SLOT & ENEMY VISIBILITY LOGIC
 # ==============================================================================
 func _compute_anim_state() -> String:
 	if is_sliding:
@@ -1108,9 +1219,19 @@ func _compute_anim_state() -> String:
 	return "Idle"
 
 
-@rpc("any_peer", "call_remote", "unreliable_ordered")
-func _rpc_sync_transform(pos: Vector3, new_yaw: float, new_pitch: float, anim_state: String, sliding_flag: bool) -> void:
-	if is_local_human:
+func net_on_c2s_transform(pos: Vector3, new_yaw: float, new_pitch: float, anim_state: String, sliding_flag: bool) -> void:
+	if not is_inside_tree() or not NetworkManager.match_active or not NetworkManager.is_server_authority():
+		return
+	_net_target_pos = pos
+	_net_target_yaw = new_yaw
+	_net_target_pitch = new_pitch
+	_net_anim_state = anim_state
+	is_sliding = sliding_flag
+	NetworkManager.broadcast_s2c_transform(player_id, pos, new_yaw, new_pitch, anim_state, sliding_flag, player_id)
+
+
+func net_on_s2c_transform(pos: Vector3, new_yaw: float, new_pitch: float, anim_state: String, sliding_flag: bool) -> void:
+	if not is_inside_tree() or is_local_human:
 		return
 	_net_target_pos = pos
 	_net_target_yaw = new_yaw
@@ -1119,15 +1240,66 @@ func _rpc_sync_transform(pos: Vector3, new_yaw: float, new_pitch: float, anim_st
 	is_sliding = sliding_flag
 
 
-@rpc("any_peer", "call_remote", "reliable")
-func _rpc_sync_slot(slot_idx: int) -> void:
+func net_c2s_slot(slot_idx: int) -> void:
+	if not is_inside_tree() or not NetworkManager.match_active or not NetworkManager.is_server_authority():
+		return
+	_apply_weapon_slot(slot_idx)
+	NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_slot", [current_slot], player_id)
+
+
+func net_s2c_slot(slot_idx: int) -> void:
+	if not is_inside_tree() or is_local_human:
+		return
 	_apply_weapon_slot(slot_idx)
 
 
-func _should_show_xray_to_local() -> bool:
-	if vision_revealed_timer <= 0.0 or is_local_human:
-		return false
+func _is_enemy_of_local() -> bool:
 	var world := get_tree().current_scene
 	if world != null and world.has_method("is_local_player_enemy_of"):
-		return world.is_local_player_enemy_of(player_id, team)
+		return bool(world.is_local_player_enemy_of(player_id, team))
 	return false
+
+
+func _should_show_xray_to_local() -> bool:
+	if is_local_human or not is_alive:
+		return false
+	var world := get_tree().current_scene
+	if world == null or not ("local_player" in world):
+		return false
+	var lp: CharacterBody3D = world.local_player
+	if lp == null or not is_instance_valid(lp) or not lp.is_alive:
+		return false
+	# ONLY show wallhack X-Ray if the LOCAL player personally is BASO with Impulso Visivo active!
+	if lp.char_id != "baso" or lp.ability_active_timer <= 0.0:
+		return false
+	return bool(world.is_local_player_enemy_of(player_id, team))
+
+
+func _should_show_overhead_tag(delta: float, is_enemy: bool, local_xray: bool) -> bool:
+	if not is_enemy:
+		return true # Always show friendly squadmate nametags!
+	if local_xray:
+		return true
+	_los_check_timer -= delta
+	if _los_check_timer <= 0.0:
+		_los_check_timer = 0.09
+		_cached_visible_to_local = _check_direct_los_from_local()
+	return _cached_visible_to_local
+
+
+func _check_direct_los_from_local() -> bool:
+	var world := get_tree().current_scene
+	if world == null or not ("local_player" in world):
+		return false
+	var lp: CharacterBody3D = world.local_player
+	if lp == null or not is_instance_valid(lp):
+		return false
+	var from_p: Vector3 = lp.head_pivot.global_position
+	var to_p: Vector3 = global_position + Vector3(0, 1.45, 0)
+	if from_p.distance_to(to_p) > 62.0:
+		return false
+	var q := PhysicsRayQueryParameters3D.create(from_p, to_p)
+	q.collision_mask = 1
+	q.collide_with_areas = false
+	q.collide_with_bodies = true
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()

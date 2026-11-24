@@ -12,6 +12,8 @@ var _ability_label: Label
 var _ability_bar: ProgressBar
 var _crosshair_root: Control
 var _crosshair_bars: Array[Control] = []
+var _reload_bar_root: Control
+var _reload_bar_fill: ColorRect
 var _hitmarker_root: Control
 var _hitmarker_ticks: Array[ColorRect] = []
 var _hit_badge_lbl: Label
@@ -52,13 +54,12 @@ func _make_hud_box_style(border_col: Color = Color(0.28, 0.34, 0.45, 0.85)) -> S
 
 
 func _build_hud() -> void:
-	# 1. Sniper Scope Overlay (BASO ADS) — 100% MOUSE_FILTER_IGNORE!
+	# 1. Sniper Scope Overlay (BASO ADS) — 100% MOUSE_FILTER_IGNORE
 	_scope_overlay = Control.new()
 	add_child(_scope_overlay)
 	_scope_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_scope_overlay.visible = false
 
-	# Vignette bars around circular/square scope view
 	for rect_anchors in [
 		[0.0, 0.0, 0.22, 1.0],
 		[0.78, 0.0, 1.0, 1.0],
@@ -101,7 +102,7 @@ func _build_hud() -> void:
 	red_dot.position = Vector2(-2, -2)
 	reticle_holder.add_child(red_dot)
 
-	# 2. Screen Effects Overlays (Flashbang & Rainbow Cloud)
+	# 2. Screen Effects Overlays
 	_rainbow_overlay = ColorRect.new()
 	_rainbow_overlay.color = Color(0.85, 0.25, 0.95, 0.0)
 	add_child(_rainbow_overlay)
@@ -112,7 +113,7 @@ func _build_hud() -> void:
 	add_child(_damage_popups_layer)
 	_damage_popups_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	# 4. Exact Center Crosshair & Crisp Animated Hitmarker
+	# 4. Exact Center Crosshair, Reload Bar & Crisp Animated Hitmarker
 	var center_wrap := CenterContainer.new()
 	add_child(center_wrap)
 	center_wrap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -122,7 +123,6 @@ func _build_hud() -> void:
 
 	_crosshair_root = Control.new()
 	center_origin.add_child(_crosshair_root)
-	# Center dot + 4 dynamic gap bars (Krunker green-cyan with dark border)
 	var cdot := ColorRect.new()
 	cdot.size = Vector2(3, 3)
 	cdot.position = Vector2(-1.5, -1.5)
@@ -141,7 +141,22 @@ func _build_hud() -> void:
 		_crosshair_root.add_child(bg_bar)
 		_crosshair_bars.append(bg_bar)
 
-	# Hitmarker X (bold outlined diagonal ticks!)
+	# Sleek Center Reload Progress Bar below Crosshair!
+	_reload_bar_root = Control.new()
+	_reload_bar_root.visible = false
+	center_origin.add_child(_reload_bar_root)
+	var r_bg := ColorRect.new()
+	r_bg.size = Vector2(84, 7)
+	r_bg.position = Vector2(-42, 32)
+	r_bg.color = Color(0.04, 0.05, 0.08, 0.86)
+	_reload_bar_root.add_child(r_bg)
+	_reload_bar_fill = ColorRect.new()
+	_reload_bar_fill.size = Vector2(80, 3)
+	_reload_bar_fill.position = Vector2(-40, 34)
+	_reload_bar_fill.color = Color(0.98, 0.82, 0.22, 0.96)
+	_reload_bar_root.add_child(_reload_bar_fill)
+
+	# Hitmarker X
 	_hitmarker_root = Control.new()
 	_hitmarker_root.visible = false
 	center_origin.add_child(_hitmarker_root)
@@ -162,8 +177,8 @@ func _build_hud() -> void:
 		_hitmarker_ticks.append(tick)
 
 	_hit_badge_lbl = Label.new()
-	_hit_badge_lbl.position = Vector2(-90, 22)
-	_hit_badge_lbl.custom_minimum_size = Vector2(180, 28)
+	_hit_badge_lbl.position = Vector2(-95, 22)
+	_hit_badge_lbl.custom_minimum_size = Vector2(190, 28)
 	_hit_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hit_badge_lbl.add_theme_font_size_override("font_size", 16)
 	_hit_badge_lbl.add_theme_constant_override("outline_size", 5)
@@ -182,7 +197,7 @@ func _build_hud() -> void:
 	_respawn_label.visible = false
 	center_origin.add_child(_respawn_label)
 
-	# 5. Responsive MarginContainer Layout for Top & Bottom HUD Bars!
+	# 5. Responsive MarginContainer Layout for Top & Bottom HUD Bars
 	var margin := MarginContainer.new()
 	add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -194,7 +209,6 @@ func _build_hud() -> void:
 	var main_vb := VBoxContainer.new()
 	margin.add_child(main_vb)
 
-	# --- TOP ROW ---
 	var top_hb := HBoxContainer.new()
 	main_vb.add_child(top_hb)
 
@@ -250,17 +264,14 @@ func _build_hud() -> void:
 	_killfeed_box.add_theme_constant_override("separation", 3)
 	top_hb.add_child(_killfeed_box)
 
-	# --- MIDDLE EXPANDING SPACER ---
 	var mid_spacer := Control.new()
 	mid_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_vb.add_child(mid_spacer)
 
-	# --- BOTTOM ROW: [HP Panel] --- [BO3 Ability Meter] --- [Weapon & Ammo Panel] ---
 	var bot_hb := HBoxContainer.new()
 	bot_hb.alignment = BoxContainer.ALIGNMENT_END
 	main_vb.add_child(bot_hb)
 
-	# Bottom-Left: Health & Agent
 	var hp_panel := PanelContainer.new()
 	hp_panel.custom_minimum_size = Vector2(275, 80)
 	hp_panel.add_theme_stylebox_override("panel", _make_hud_box_style(Color(0.32, 0.88, 0.48, 0.85)))
@@ -287,7 +298,6 @@ func _build_hud() -> void:
 	bot_sp1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bot_hb.add_child(bot_sp1)
 
-	# Bottom-Center: BO3 Specialist Ability [Q]
 	var ab_panel := PanelContainer.new()
 	ab_panel.custom_minimum_size = Vector2(350, 78)
 	ab_panel.add_theme_stylebox_override("panel", _make_hud_box_style(Color(0.98, 0.76, 0.18, 0.90)))
@@ -318,7 +328,6 @@ func _build_hud() -> void:
 	bot_sp2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bot_hb.add_child(bot_sp2)
 
-	# Bottom-Right: Weapon & Ammo
 	var am_panel := PanelContainer.new()
 	am_panel.custom_minimum_size = Vector2(275, 84)
 	am_panel.add_theme_stylebox_override("panel", _make_hud_box_style(Color(0.42, 0.75, 1.0, 0.85)))
@@ -346,7 +355,6 @@ func _build_hud() -> void:
 	_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.75))
 	am_vb.add_child(_ammo_label)
 
-	# 6. Topmost Flashbang Whiteout Overlay (EPICALEE Pelata)
 	_flash_overlay = ColorRect.new()
 	_flash_overlay.color = Color(1, 1, 1, 0)
 	add_child(_flash_overlay)
@@ -359,9 +367,8 @@ func bind_player(p: CharacterBody3D) -> void:
 
 
 func _on_hit_confirmed(dmg_amount: int, world_pos: Vector3, is_hs: bool, killed: bool) -> void:
-	# 1. Crisp Center Hitmarker Pop!
-	_hitmarker_timer = 0.24 if killed else 0.16
-	var col := Color(1.0, 0.22, 0.18) if killed else (Color(1.0, 0.86, 0.14) if is_hs else Color.WHITE)
+	_hitmarker_timer = 0.26 if killed else 0.17
+	var col := Color(1.0, 0.20, 0.16) if killed else (Color(1.0, 0.88, 0.14) if is_hs else Color.WHITE)
 	for tick in _hitmarker_ticks:
 		tick.color = col
 	if killed:
@@ -374,9 +381,7 @@ func _on_hit_confirmed(dmg_amount: int, world_pos: Vector3, is_hs: bool, killed:
 		_hit_badge_lbl.text = ""
 
 	_hitmarker_root.visible = true
-	_hitmarker_root.scale = Vector2.ONE * (1.45 if (killed or is_hs) else 1.25)
-
-	# 2. Krunker-style Floating Damage Number!
+	_hitmarker_root.scale = Vector2.ONE * (1.55 if (killed or is_hs) else 1.32)
 	_spawn_damage_popup(dmg_amount, world_pos, is_hs, killed)
 
 
@@ -433,7 +438,7 @@ func _process(delta: float) -> void:
 	_timer_label.text = "%02d:%02d" % [secs / 60, secs % 60]
 	var mode := str(NetworkManager.lobby_config.get("mode", "TCT"))
 	if mode == "TCT":
-		_score_label.text = "BLU %d   —   %d ROSSO" % [NetworkManager.team_scores[0], NetworkManager.team_scores[1]]
+		_score_label.text = "BLU %d   —   %d ROSSO" % [int(NetworkManager.team_scores[0]), int(NetworkManager.team_scores[1])]
 	else:
 		var my_kills := 0
 		if _player != null and NetworkManager.players.has(_player.player_id):
@@ -449,39 +454,41 @@ func _process(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
 
-	# HP
 	_hp_bar.max_value = _player.max_hp
 	_hp_bar.value = _player.hp
 	_hp_label.text = "%s · %d / %d HP" % [GameConfig.get_character(_player.char_id)["name"], int(ceilf(_player.hp)), int(_player.max_hp)]
 
-	# Weapon & Ammo
 	var wid: String = _player.get_active_weapon_id()
 	var w := GameConfig.get_weapon(wid)
 	_weapon_label.text = str(w["name"])
 	if _player.is_reloading:
 		_ammo_label.text = "RICARICA..."
-	elif _player.annihilator_active:
-		_ammo_label.text = "∞  CALIBRO .50"
-	elif bool(w.get("is_melee", false)):
-		_ammo_label.text = "CORPO A CORPO"
+		_reload_bar_root.visible = _player.is_alive
+		var prog := clampf(1.0 - (_player.reload_timer / maxf(0.1, _player.reload_total_time)), 0.0, 1.0)
+		_reload_bar_fill.size.x = 80.0 * prog
 	else:
-		var cur_m: int = _player.mags[_player.current_slot]
-		var max_m: int = int(w["mag_size"])
-		_ammo_label.text = "%d / %d" % [cur_m, max_m]
+		_reload_bar_root.visible = false
+		if _player.annihilator_active:
+			_ammo_label.text = "∞  CALIBRO .50"
+		elif bool(w.get("is_melee", false)):
+			_ammo_label.text = "CORPO A CORPO"
+		else:
+			var cur_m: int = _player.mags[_player.current_slot]
+			var max_m: int = int(w["mag_size"])
+			_ammo_label.text = "%d / %d" % [cur_m, max_m]
 
-	# Dynamic Crosshair Spread & Sniper Scope
 	var is_sniper_scoped: bool = (wid == "sniper_hunter" and _player.ads_alpha > 0.72 and _player.is_alive)
 	_scope_overlay.visible = is_sniper_scoped
 	_crosshair_root.visible = (not is_sniper_scoped) and _player.is_alive
 	var move_spd := Vector2(_player.velocity.x, _player.velocity.z).length()
-	var gap := lerpf(5.0 + clampf(move_spd * 0.45, 0.0, 5.0), 2.5, _player.ads_alpha)
+	var base_gap := lerpf(4.5 + clampf(move_spd * 0.42, 0.0, 4.8), 2.2, _player.ads_alpha)
+	var gap: float = base_gap + float(_player.recoil_bloom) * 8.5
 	if _crosshair_bars.size() == 4:
 		_crosshair_bars[0].position = Vector2(-gap - 11.0, -2.5)
 		_crosshair_bars[1].position = Vector2(gap, -2.5)
 		_crosshair_bars[2].position = Vector2(-2.5, -gap - 11.0)
 		_crosshair_bars[3].position = Vector2(-2.5, gap)
 
-	# BO3 Specialist Ability Meter
 	var c := GameConfig.get_character(_player.char_id)
 	if _player.ability_active_timer > 0.0:
 		_ability_bar.value = (_player.ability_active_timer / float(c["ability_duration"])) * 100.0
@@ -496,7 +503,6 @@ func _process(delta: float) -> void:
 		_ability_bar.value = _player.ability_charge
 		_ability_label.text = "[Q] %s: %d%%" % [str(c["ability_name"]), int(_player.ability_charge)]
 
-	# Flashbang & Rainbow Slow Overlays
 	var f_alpha := clampf(_player.flash_timer / 2.2, 0.0, 0.98) if _player.flash_timer > 0.0 else 0.0
 	_flash_overlay.color.a = f_alpha
 
@@ -517,8 +523,8 @@ func _process(delta: float) -> void:
 		notes.append("ARMATURA CINETICA SOTTO SOPRA ATTIVA!")
 	if _player.carpet_active:
 		notes.append("TAPPETO VOLANTE: TIENI SPAZIO PER VOLARE!")
-	if _player.vision_revealed_timer > 0.0:
-		notes.append("RILEVATO DA IMPULSO VISIVO!")
+	if _player.char_id == "baso" and _player.ability_active_timer > 0.0:
+		notes.append("IMPULSO VISIVO ATTIVO!")
 	if _player.rainbow_slow_timer > 0.0:
 		notes.append("NUBE ARCOBALENO: RALLENTATO!")
 	_status_banner.text = "  |  ".join(notes)

@@ -14,21 +14,21 @@ var _match_rows_box: VBoxContainer = null
 var _replay_btn: Button = null
 var _menu_btn: Button = null
 
-# Full-Scale Nuketown v2 Spawns (Godot X, Y, Z)
+# Full-Scale Nuketown v3 Spawns (Godot X, Y, Z)
 const TEAM0_SPAWNS := [
-	{"pos": Vector3(-48.0, 0.40, -14.0), "yaw": -PI * 0.5},
-	{"pos": Vector3(-48.0, 0.40, 2.0), "yaw": -PI * 0.5},
+	{"pos": Vector3(-48.5, 0.40, -14.0), "yaw": -PI * 0.5},
+	{"pos": Vector3(-48.5, 0.40, 2.0), "yaw": -PI * 0.5},
 	{"pos": Vector3(-55.0, 0.40, 14.0), "yaw": -PI * 0.45},
-	{"pos": Vector3(-46.0, 0.40, 18.0), "yaw": -PI * 0.60},
+	{"pos": Vector3(-46.5, 0.40, 18.0), "yaw": -PI * 0.60},
 	{"pos": Vector3(-34.0, 0.40, -26.0), "yaw": -PI * 0.30},
 	{"pos": Vector3(-56.0, 0.40, -4.0), "yaw": -PI * 0.50},
 ]
 
 const TEAM1_SPAWNS := [
-	{"pos": Vector3(48.0, 0.40, 14.0), "yaw": PI * 0.5},
-	{"pos": Vector3(48.0, 0.40, -2.0), "yaw": PI * 0.5},
+	{"pos": Vector3(48.5, 0.40, 14.0), "yaw": PI * 0.5},
+	{"pos": Vector3(48.5, 0.40, -2.0), "yaw": PI * 0.5},
 	{"pos": Vector3(55.0, 0.40, -14.0), "yaw": PI * 0.55},
-	{"pos": Vector3(46.0, 0.40, -18.0), "yaw": PI * 0.40},
+	{"pos": Vector3(46.5, 0.40, -18.0), "yaw": PI * 0.40},
 	{"pos": Vector3(34.0, 0.40, 26.0), "yaw": PI * 0.70},
 	{"pos": Vector3(56.0, 0.40, 4.0), "yaw": PI * 0.50},
 ]
@@ -41,6 +41,10 @@ const FFA_EXTRA_SPAWNS := [
 ]
 
 
+static func node_name_for_pid(pid: int) -> String:
+	return ("Bot_%d" % abs(pid)) if pid < 0 else ("Player_%d" % pid)
+
+
 func _ready() -> void:
 	_setup_environment()
 	_load_nuketown_map()
@@ -50,23 +54,30 @@ func _ready() -> void:
 	NetworkManager.match_ended.connect(_on_match_ended)
 	NetworkManager.killfeed_event.connect(_on_killfeed_event)
 
+	AudioManager.start_match_music()
+	NetworkManager.notify_local_world_ready()
+
+
+func _exit_tree() -> void:
+	AudioManager.stop_match_music()
+
 
 func _setup_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.46, 0.69, 0.90)
-	sky_mat.sky_horizon_color = Color(0.89, 0.82, 0.71)
+	sky_mat.sky_top_color = Color(0.42, 0.68, 0.92)
+	sky_mat.sky_horizon_color = Color(0.92, 0.83, 0.70)
 	sky_mat.ground_bottom_color = Color(0.62, 0.49, 0.34)
-	sky_mat.ground_horizon_color = Color(0.84, 0.74, 0.59)
+	sky_mat.ground_horizon_color = Color(0.85, 0.75, 0.59)
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.72
+	env.ambient_light_energy = 0.76
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.87, 0.79, 0.68)
-	env.fog_density = 0.0022
+	env.fog_light_color = Color(0.88, 0.80, 0.68)
+	env.fog_density = 0.0018
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 
 	var we := WorldEnvironment.new()
@@ -74,12 +85,23 @@ func _setup_environment() -> void:
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_energy = 1.55
+	sun.light_energy = 1.60
 	sun.light_color = Color(1.0, 0.95, 0.85)
 	sun.rotation_degrees = Vector3(-48.0, 35.0, 0.0)
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 180.0
 	add_child(sun)
+
+	# Warm interior OmniLights inside Green & Yellow Houses (1F & 2F) so interiors look bright & stylish!
+	for hx in [-29.5, 29.5]:
+		for hy in [3.9, 8.3]:
+			var lamp := OmniLight3D.new()
+			lamp.position = Vector3(hx, hy, 0.0)
+			lamp.light_color = Color(1.0, 0.91, 0.74)
+			lamp.light_energy = 1.15
+			lamp.omni_range = 17.5
+			lamp.shadow_enabled = false
+			add_child(lamp)
 
 
 func _load_nuketown_map() -> void:
@@ -123,7 +145,7 @@ func _setup_ui() -> void:
 	ui_layer.add_child(pause_menu)
 	pause_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	# Centered Match Result Screen!
+	# Centered Match Result Screen
 	match_over_root = Control.new()
 	match_over_root.visible = false
 	ui_layer.add_child(match_over_root)
@@ -198,27 +220,14 @@ func _setup_ui() -> void:
 
 
 func _spawn_all_players() -> void:
-	var p_script := load("res://scripts/player/player_controller.gd")
 	var sorted_ids: Array = NetworkManager.players.keys()
 	sorted_ids.sort()
 
 	var idx0 := 0
 	var idx1 := 0
-	for pid in sorted_ids:
-		var pinfo: Dictionary = NetworkManager.players[pid]
-		var p := CharacterBody3D.new()
-		p.set_script(p_script)
-		p.name = "Player_%d" % int(pid)
-		p.initialize_player(
-			int(pid),
-			str(pinfo["name"]),
-			str(pinfo["character_id"]),
-			int(pinfo["team"]),
-			bool(pinfo["is_bot"])
-		)
-		add_child(p)
-		player_nodes[int(pid)] = p
-
+	for raw_pid in sorted_ids:
+		var pid := int(raw_pid)
+		var pinfo: Dictionary = NetworkManager.players[raw_pid]
 		var sp: Dictionary
 		if int(pinfo["team"]) == 0:
 			sp = TEAM0_SPAWNS[idx0 % TEAM0_SPAWNS.size()]
@@ -226,21 +235,104 @@ func _spawn_all_players() -> void:
 		else:
 			sp = TEAM1_SPAWNS[idx1 % TEAM1_SPAWNS.size()]
 			idx1 += 1
-		p.global_position = sp["pos"]
-		p.yaw = sp["yaw"]
-		p._net_target_pos = sp["pos"]
-		p._net_target_yaw = sp["yaw"]
+		_create_player_node(pid, pinfo, sp["pos"], float(sp["yaw"]))
 
-		if p.is_local_human:
-			local_player = p
-			if hud != null:
-				hud.bind_player(p)
+
+func spawn_single_player_runtime(pid: int) -> void:
+	if player_nodes.has(pid) or not NetworkManager.players.has(pid):
+		return
+	var pinfo: Dictionary = NetworkManager.players[pid]
+	var sp: Dictionary = TEAM0_SPAWNS[0] if int(pinfo["team"]) == 0 else TEAM1_SPAWNS[0]
+	_create_player_node(pid, pinfo, sp["pos"], float(sp["yaw"]))
+
+
+func _create_player_node(pid: int, pinfo: Dictionary, spawn_pos: Vector3, spawn_yaw: float) -> void:
+	var p_script := load("res://scripts/player/player_controller.gd")
+	var p := CharacterBody3D.new()
+	p.set_script(p_script)
+	p.name = node_name_for_pid(pid)
+	p.initialize_player(
+		pid,
+		str(pinfo["name"]),
+		str(pinfo["character_id"]),
+		int(pinfo["team"]),
+		bool(pinfo["is_bot"])
+	)
+	add_child(p)
+	player_nodes[pid] = p
+	p.global_position = spawn_pos
+	p.yaw = spawn_yaw
+	p._net_target_pos = spawn_pos
+	p._net_target_yaw = spawn_yaw
+
+	if p.is_local_human:
+		local_player = p
+		if hud != null:
+			hud.bind_player(p)
+
+
+func get_player_by_id(pid: int) -> Node:
+	return player_nodes.get(pid, null)
+
+
+func despawn_player_by_id(pid: int) -> void:
+	if player_nodes.has(pid):
+		var node: Node = player_nodes[pid]
+		player_nodes.erase(pid)
+		if is_instance_valid(node):
+			node.queue_free()
+
+
+func build_world_snapshot() -> Dictionary:
+	var pstates: Dictionary = {}
+	for pid in player_nodes:
+		var p: CharacterBody3D = player_nodes[pid]
+		if is_instance_valid(p):
+			pstates[int(pid)] = {
+				"pos": p.global_position,
+				"yaw": p.yaw,
+				"pitch": p.pitch,
+				"hp": p.hp,
+				"alive": p.is_alive,
+				"slot": p.current_slot,
+			}
+	return {
+		"time_left": NetworkManager.match_time_remaining,
+		"team_scores": [int(NetworkManager.team_scores[0]), int(NetworkManager.team_scores[1])],
+		"pstates": pstates,
+	}
+
+
+func apply_world_snapshot(snap: Dictionary) -> void:
+	if snap.has("time_left"):
+		NetworkManager.match_time_remaining = float(snap["time_left"])
+	if snap.has("team_scores"):
+		var ts: Array = snap["team_scores"]
+		NetworkManager.team_scores = [int(ts[0]), int(ts[1])]
+	var pstates: Dictionary = snap.get("pstates", {})
+	for raw_pid in pstates:
+		var pid := int(raw_pid)
+		if player_nodes.has(pid):
+			var p: CharacterBody3D = player_nodes[pid]
+			if is_instance_valid(p) and not p.is_local_human:
+				var st: Dictionary = pstates[raw_pid]
+				p.global_position = st["pos"]
+				p._net_target_pos = st["pos"]
+				p.yaw = float(st["yaw"])
+				p._net_target_yaw = float(st["yaw"])
+				p.pitch = float(st["pitch"])
+				p._net_target_pitch = float(st["pitch"])
+				p.hp = float(st["hp"])
+				var alive_now := bool(st["alive"])
+				if not alive_now and p.is_alive:
+					p.net_s2c_died()
+				p._apply_weapon_slot(int(st["slot"]))
 
 
 func _process(delta: float) -> void:
-	if NetworkManager.match_active and (multiplayer.is_server() or NetworkManager.is_offline):
+	if NetworkManager.match_active:
 		NetworkManager.match_time_remaining = maxf(0.0, NetworkManager.match_time_remaining - delta)
-		if NetworkManager.match_time_remaining <= 0.0:
+		if NetworkManager.is_server_authority() and NetworkManager.match_time_remaining <= 0.0:
 			NetworkManager.end_match_by_timeout()
 
 	if Input.is_action_just_pressed("pause") and not NetworkManager.is_dedicated_server:
@@ -298,10 +390,7 @@ func respawn_player(p: CharacterBody3D) -> void:
 			best_min_dist = min_d
 			best_sp = sp
 
-	if NetworkManager.is_offline:
-		p._rpc_on_respawn(best_sp["pos"], best_sp["yaw"])
-	else:
-		p._rpc_on_respawn.rpc(best_sp["pos"], best_sp["yaw"])
+	p.server_respawn_at(best_sp["pos"], float(best_sp["yaw"]))
 
 
 func damage_player_by_id_detailed(target_id: int, dmg: float, attacker_id: int, attacker_team: int, weapon_name: String, is_headshot: bool, is_explosion: bool = false, notify_projectile_hit: bool = false) -> Dictionary:
@@ -326,14 +415,10 @@ func damage_player_by_id_detailed(target_id: int, dmg: float, attacker_id: int, 
 		if is_instance_valid(atk):
 			if atk.ability_active_timer <= 0.0:
 				atk.ability_charge = minf(100.0, atk.ability_charge + float(res["actual_damage"]) * 0.24 + (18.0 if bool(res["killed"]) else 0.0))
-			# Notify shooter hitmarker + damage numbers for projectile weapons (Bazooka / Scimitar)!
 			if notify_projectile_hit and not atk.is_bot:
 				var hit_p: Vector3 = target.global_position + Vector3(0, 1.35, 0)
 				var d_int := maxi(1, int(roundf(float(res["actual_damage"]))))
-				if NetworkManager.is_offline or attacker_id == 1:
-					atk._rpc_notify_hit(d_int, hit_p, is_headshot, bool(res["killed"]))
-				else:
-					atk._rpc_notify_hit.rpc_id(attacker_id, d_int, hit_p, is_headshot, bool(res["killed"]))
+				atk.server_notify_shooter_hit(d_int, hit_p, is_headshot, bool(res["killed"]))
 
 	return res
 
@@ -367,15 +452,8 @@ func trigger_ability_server_effect(caster: CharacterBody3D, aid: String) -> void
 	var mode := str(NetworkManager.lobby_config.get("mode", "TCT"))
 	match aid:
 		"vision_pulse":
-			for p in player_nodes.values():
-				if not is_instance_valid(p) or not p.is_alive or p == caster:
-					continue
-				if mode == "TCT" and p.team == caster.team:
-					continue
-				if NetworkManager.is_offline:
-					p._rpc_apply_status_effect("vision_reveal", 6.0)
-				else:
-					p._rpc_apply_status_effect.rpc("vision_reveal", 6.0)
+			# Strictly personal to the BASO caster! DO NOT broadcast wallhack globally to other players/bots!
+			pass
 
 		"pelata":
 			var space := get_world_3d().direct_space_state
@@ -401,20 +479,16 @@ func trigger_ability_server_effect(caster: CharacterBody3D, aid: String) -> void
 				var look_dir: Vector3 = -victim_head_node.global_transform.basis.z
 				var to_caster: Vector3 = (caster_head - victim_eye).normalized()
 				if dist < 7.5 or look_dir.dot(to_caster) > 0.22:
-					if NetworkManager.is_offline:
-						p._rpc_apply_status_effect("flash", 3.0)
-					else:
-						p._rpc_apply_status_effect.rpc_id(p.player_id if not p.is_bot else 1, "flash", 3.0)
+					p.server_apply_targeted_status("flash", 3.0)
 
 		"psychosis_cloud":
 			var forward := -caster.global_transform.basis.z
 			var right := caster.global_transform.basis.x
 			var dir1 := (forward + right * 0.55).normalized()
 			var dir2 := (forward - right * 0.55).normalized()
-			if NetworkManager.is_offline:
-				_rpc_spawn_twins_decoys(caster.global_position, caster.player_id, caster.team, dir1, dir2)
-			else:
-				_rpc_spawn_twins_decoys.rpc(caster.global_position, caster.player_id, caster.team, dir1, dir2)
+			_spawn_twins_decoys_local(caster.global_position, caster.player_id, caster.team, dir1, dir2)
+			if not NetworkManager.is_offline:
+				NetworkManager.broadcast_s2c_world_event("net_s2c_spawn_twins_decoys", [caster.global_position, caster.player_id, caster.team, dir1, dir2])
 
 			for p in player_nodes.values():
 				if not is_instance_valid(p) or not p.is_alive or p == caster:
@@ -422,14 +496,14 @@ func trigger_ability_server_effect(caster: CharacterBody3D, aid: String) -> void
 				if mode == "TCT" and p.team == caster.team:
 					continue
 				if caster.global_position.distance_to(p.global_position) <= 10.5:
-					if NetworkManager.is_offline:
-						p._rpc_apply_status_effect("rainbow_slow", 3.5)
-					else:
-						p._rpc_apply_status_effect.rpc("rainbow_slow", 3.5)
+					p.server_apply_targeted_status("rainbow_slow", 3.5)
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_spawn_twins_decoys(origin: Vector3, owner_id: int, owner_team: int, dir1: Vector3, dir2: Vector3) -> void:
+func net_s2c_spawn_twins_decoys(origin: Vector3, owner_id: int, owner_team: int, dir1: Vector3, dir2: Vector3) -> void:
+	_spawn_twins_decoys_local(origin, owner_id, owner_team, dir1, dir2)
+
+
+func _spawn_twins_decoys_local(origin: Vector3, owner_id: int, owner_team: int, dir1: Vector3, dir2: Vector3) -> void:
 	for d in [dir1, dir2]:
 		var clone := CharacterBody3D.new()
 		clone.set_script(load("res://scripts/projectiles/decoy_clone.gd"))
@@ -443,29 +517,35 @@ func _rpc_spawn_twins_decoys(origin: Vector3, owner_id: int, owner_team: int, di
 func get_tactical_waypoints() -> Array[Vector3]:
 	return [
 		Vector3(-46.0, 0.40, 0.0),    # Green backyard
-		Vector3(-39.0, 0.40, 9.8),    # Green stairs bottom
-		Vector3(-30.5, 4.90, 9.8),    # Green 2F stair landing
-		Vector3(-23.0, 4.90, 0.0),    # Green 2F sniper window / balcony!
+		Vector3(-39.2, 0.40, 9.75),   # Green solid stairs bottom
+		Vector3(-29.2, 4.90, 9.75),   # Green 2F stair landing
+		Vector3(-23.0, 4.90, 0.0),    # Green 2F sniper window / balcony
 		Vector3(-22.5, 0.40, -3.0),   # Green 1F front door
 		Vector3(-31.0, 0.40, -17.2),  # Green brick garage
 		Vector3(-12.0, 0.40, -14.0),  # West sidewalk north
-		Vector3(-4.2, 0.85, -4.5),    # School Bus interior!
+		Vector3(-4.2, 0.85, -4.5),    # School Bus interior
 		Vector3(0.0, 0.40, 14.0),     # South center street
 		Vector3(0.5, 0.40, -16.0),    # North center street
-		Vector3(4.8, 0.95, 4.5),      # White Moving Truck interior!
+		Vector3(4.8, 0.95, 4.5),      # White Moving Truck interior
 		Vector3(12.0, 0.40, 10.0),    # East sidewalk south
 		Vector3(22.5, 0.40, -3.0),    # Yellow 1F front door
-		Vector3(39.0, 0.40, 9.8),     # Yellow stairs bottom
-		Vector3(30.5, 4.90, 9.8),     # Yellow 2F stair landing
-		Vector3(23.0, 4.90, 0.0),     # Yellow 2F sniper window / balcony!
+		Vector3(39.2, 0.40, 9.75),    # Yellow solid stairs bottom
+		Vector3(29.2, 4.90, 9.75),    # Yellow 2F stair landing
+		Vector3(23.0, 4.90, 0.0),     # Yellow 2F sniper window / balcony
 		Vector3(46.0, 0.40, 0.0),     # Yellow backyard
 		Vector3(31.0, 0.40, -17.2),   # Yellow brick garage
 	]
 
 
-func _on_killfeed_event(k_name: String, k_team: int, v_name: String, v_team: int, w_name: String, is_hs: bool) -> void:
+func _on_killfeed_event(k_id: int, k_char: String, k_name: String, k_team: int, v_name: String, v_team: int, w_name: String, is_hs: bool) -> void:
 	if hud != null and hud.has_method("push_killfeed"):
 		hud.push_killfeed(k_name, k_team, v_name, v_team, w_name, is_hs)
+	if not k_char.is_empty():
+		var is_local_killer: bool = (local_player != null and int(local_player.get("player_id")) == k_id)
+		var kpos := Vector3.ZERO
+		if player_nodes.has(k_id) and is_instance_valid(player_nodes[k_id]):
+			kpos = (player_nodes[k_id] as Node3D).global_position
+		AudioManager.play_kill_voice_line(k_char, is_local_killer, kpos)
 
 
 func _on_match_ended(info: Dictionary) -> void:
@@ -480,11 +560,10 @@ func _on_match_ended(info: Dictionary) -> void:
 	_match_winner_lbl.text = str(info.get("winner_text", "PARTITA TERMINATA"))
 	var mode := str(NetworkManager.lobby_config.get("mode", "TCT"))
 	if mode == "TCT":
-		_match_sub_lbl.text = "PUNTEGGIO FINALE: SQUADRA BLU %d  —  %d SQUADRA ROSSA" % [NetworkManager.team_scores[0], NetworkManager.team_scores[1]]
+		_match_sub_lbl.text = "PUNTEGGIO FINALE: SQUADRA BLU %d  —  %d SQUADRA ROSSA" % [int(NetworkManager.team_scores[0]), int(NetworkManager.team_scores[1])]
 	else:
 		_match_sub_lbl.text = "RISULTATO FINALE — DEATHMATCH TUTTI CONTRO TUTTI"
 
-	# Populate final scoreboard inside centered modal!
 	for c in _match_rows_box.get_children():
 		c.queue_free()
 	var rows: Array = NetworkManager.players.values()
@@ -505,7 +584,7 @@ func _on_match_ended(info: Dictionary) -> void:
 		_replay_btn.visible = true
 	else:
 		_replay_btn.text = "TORNA ALLA LOBBY"
-		_replay_btn.visible = multiplayer.is_server()
+		_replay_btn.visible = NetworkManager.is_server_authority()
 	match_over_root.visible = true
 
 
@@ -536,4 +615,4 @@ func _on_replay_or_lobby_pressed() -> void:
 func _on_quit_to_menu_pressed() -> void:
 	NetworkManager.disconnect_all()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+	NetworkManager.change_scene_safe("res://scenes/main_menu.tscn")

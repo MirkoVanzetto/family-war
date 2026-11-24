@@ -74,7 +74,7 @@ func _refresh() -> void:
 	var mode := str(NetworkManager.lobby_config.get("mode", "TCT"))
 	var limit := int(NetworkManager.lobby_config.get("score_limit", 50))
 	if mode == "TCT":
-		_title_label.text = "SQUADRA BLU %d   —   %d SQUADRA ROSSA" % [NetworkManager.team_scores[0], NetworkManager.team_scores[1]]
+		_title_label.text = "SQUADRA BLU %d   —   %d SQUADRA ROSSA" % [int(NetworkManager.team_scores[0]), int(NetworkManager.team_scores[1])]
 		_sub_label.text = "TCT 6 vs 6 · Mappa: NUKETOWN · Obiettivo: %d Kill" % limit
 	else:
 		_title_label.text = "DEATHMATCH TUTTI CONTRO TUTTI (FFA)"
@@ -88,7 +88,7 @@ func _refresh() -> void:
 	)
 
 	_add_row("GIOCATORE", "AGENTE", "SQUADRA", "KILL", "MORTI", "K/D", "PUNTI", Color(0.78, 0.82, 0.90), true)
-	var my_peer := 1 if NetworkManager.is_offline else multiplayer.get_unique_id()
+	var my_peer := NetworkManager.get_my_id()
 	for p in rows:
 		var is_me := int(p["id"]) == my_peer
 		var team_str := "FFA" if mode == "FFA" else ("BLU" if int(p["team"]) == 0 else "ROSSO")

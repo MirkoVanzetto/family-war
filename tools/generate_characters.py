@@ -102,15 +102,17 @@ def add_ico(bm, vw, bone_or_w, center, scale_xyz, subdivs, mat_idx, rot=(0.0, 0.
 
 def add_lofted_tube(bm, vw, rings, default_mat: int, chamfer: float = 0.68, cap_bottom: bool = True, cap_top: bool = True):
     """
-    Builds a seamless 8-sided chamfered-quad low-poly tube across `rings`.
+    Builds a seamless 12-sided sculpted low-poly tube across `rings` for richer v3 silhouettes.
     Each entry in `rings` is:
       (cx, cy, cz, width_x, depth_y, weights_dict_or_bone_str[, seg_mat_idx])
-    `seg_mat_idx` on ring i colors the band from ring i to ring i+1.
     """
-    c = chamfer
+    c1 = chamfer * 0.54
+    c2 = 0.5 * (1.0 + chamfer)
     profile = [
-        (c, -1.0), (1.0, -c), (1.0, c), (c, 1.0),
-        (-c, 1.0), (-1.0, c), (-1.0, -c), (-c, -1.0),
+        (c1, -1.0), (c2, -c2), (1.0, -c1),
+        (1.0, c1), (c2, c2), (c1, 1.0),
+        (-c1, 1.0), (-c2, c2), (-1.0, c1),
+        (-1.0, -c1), (-c2, -c2), (-c1, -1.0),
     ]
     ring_verts = []
     ring_mats = []
@@ -184,41 +186,43 @@ def create_armature(name: str):
 
 
 def build_seamless_head(bm, vw, skin_idx, skin_sh_idx, eye_idx, brow_idx, nose_scale=1.0, brow_tilt=0.14, smirk=False, crown_mat=None):
-    """Seamless 6-ring sculpted low-poly head matching the exact reference style."""
+    """Seamless 7-ring sculpted low-poly head with expressive eyes, brow ridge, and jawline."""
     top_m = crown_mat if crown_mat is not None else skin_idx
     # Neck
     add_lofted_tube(bm, vw, [
-        (0, 0.01, 1.33, 0.165, 0.155, "Chest", skin_sh_idx),
-        (0, 0.005, 1.43, 0.155, 0.145, {"Chest": 0.4, "Head": 0.6}, skin_sh_idx),
-    ], skin_sh_idx, chamfer=0.62)
+        (0, 0.01, 1.33, 0.168, 0.158, "Chest", skin_sh_idx),
+        (0, 0.005, 1.43, 0.156, 0.146, {"Chest": 0.4, "Head": 0.6}, skin_sh_idx),
+    ], skin_sh_idx, chamfer=0.64)
 
-    # Seamless Sculpted Head (Chin -> Jaw -> Cheekbones -> Brow -> Forehead -> Crown)
+    # Seamless Sculpted Head (Chin -> Jaw -> Cheekbones -> Eye Line -> Brow Ridge -> Forehead -> Crown)
     add_lofted_tube(bm, vw, [
-        (0, -0.020, 1.415, 0.195, 0.205, "Head", skin_idx),
-        (0, -0.012, 1.465, 0.275, 0.265, "Head", skin_idx),
-        (0, -0.005, 1.565, 0.312, 0.292, "Head", skin_idx),
-        (0, -0.008, 1.645, 0.308, 0.288, "Head", skin_idx),
-        (0, 0.000, 1.715, 0.285, 0.268, "Head", top_m),
-        (0, 0.005, 1.755, 0.215, 0.205, "Head", top_m),
-    ], skin_idx, chamfer=0.66)
+        (0, -0.022, 1.412, 0.188, 0.202, "Head", skin_idx),
+        (0, -0.014, 1.462, 0.278, 0.268, "Head", skin_idx),
+        (0, -0.006, 1.535, 0.314, 0.294, "Head", skin_idx),
+        (0, -0.005, 1.595, 0.310, 0.290, "Head", skin_idx),
+        (0, -0.010, 1.648, 0.312, 0.294, "Head", skin_idx),
+        (0, 0.000, 1.716, 0.286, 0.268, "Head", top_m),
+        (0, 0.005, 1.758, 0.212, 0.202, "Head", top_m),
+    ], skin_idx, chamfer=0.68)
 
-    # Signature blocky sculpted nose!
+    # Signature sculpted nose bridge + tip + nostrils!
     add_lofted_tube(bm, vw, [
-        (0, -0.152, 1.512, 0.068 * nose_scale, 0.056 * nose_scale, "Head", skin_sh_idx),
-        (0, -0.165, 1.535, 0.064 * nose_scale, 0.068 * nose_scale, "Head", skin_idx),
-        (0, -0.150, 1.595, 0.044 * nose_scale, 0.036 * nose_scale, "Head", skin_idx),
+        (0, -0.152, 1.510, 0.070 * nose_scale, 0.056 * nose_scale, "Head", skin_sh_idx),
+        (0, -0.168, 1.534, 0.064 * nose_scale, 0.070 * nose_scale, "Head", skin_idx),
+        (0, -0.152, 1.598, 0.042 * nose_scale, 0.036 * nose_scale, "Head", skin_idx),
     ], skin_idx, chamfer=0.72)
 
-    # Dark vertical rectangular eyes + thick expressive 3D eyebrows
+    # Crisp dark vertical eyes + subtle eyelid shade + thick expressive 3D eyebrows
     for side in (-1.0, 1.0):
-        add_box(bm, vw, "Head", (side * 0.068, -0.147, 1.578), (0.030, 0.018, 0.044), eye_idx, bevel=0.003)
-        add_box(bm, vw, "Head", (side * 0.074, -0.155, 1.625), (0.080, 0.026, 0.024), brow_idx, rot=(0, side * -brow_tilt, side * -0.05), bevel=0.004)
-        # Sculpted ears
-        add_box(bm, vw, "Head", (side * 0.160, 0.005, 1.565), (0.034, 0.058, 0.086), skin_idx, bevel=0.008)
-        add_box(bm, vw, "Head", (side * 0.174, 0.005, 1.565), (0.012, 0.032, 0.048), skin_sh_idx, bevel=0.002)
+        add_box(bm, vw, "Head", (side * 0.068, -0.149, 1.578), (0.032, 0.018, 0.046), eye_idx, bevel=0.003)
+        add_box(bm, vw, "Head", (side * 0.074, -0.157, 1.626), (0.084, 0.028, 0.025), brow_idx, rot=(0, side * -brow_tilt, side * -0.05), bevel=0.004)
+        # Sculpted ears with inner helix recess
+        add_box(bm, vw, "Head", (side * 0.161, 0.005, 1.565), (0.036, 0.060, 0.088), skin_idx, bevel=0.008)
+        add_box(bm, vw, "Head", (side * 0.175, 0.005, 1.565), (0.012, 0.034, 0.050), skin_sh_idx, bevel=0.002)
 
-    # Subtle smirk / mouth crease
-    add_box(bm, vw, "Head", (0.008 if smirk else 0.0, -0.140, 1.468), (0.082, 0.016, 0.013), skin_sh_idx, rot=(0, 0.08 if smirk else -0.02, 0), bevel=0.002)
+    # Mouth crease + subtle chin dimple shade
+    add_box(bm, vw, "Head", (0.008 if smirk else 0.0, -0.142, 1.468), (0.084, 0.016, 0.013), skin_sh_idx, rot=(0, 0.08 if smirk else -0.02, 0), bevel=0.002)
+    add_box(bm, vw, "Head", (0.0, -0.136, 1.438), (0.046, 0.012, 0.010), skin_sh_idx, bevel=0.002)
 
 
 def build_hand_mesh(bm, vw, bone_name, side, skin_idx, skin_sh_idx):
@@ -235,27 +239,24 @@ def build_seamless_arms(bm, vw, sleeve_mat, forearm_mat, skin_idx, skin_sh_idx, 
     ]:
         s = side
         if short_sleeve:
-            # Seamless short sleeve cap + continuous bare muscular arm!
             add_lofted_tube(bm, vw, [
-                (s * 0.235, 0.00, 1.335, 0.145, 0.155, {"Chest": 0.4, ubone: 0.6}, sleeve_mat),
-                (s * 0.275, 0.00, 1.250, 0.158, 0.158, ubone, sleeve_mat),
-                (s * 0.292, 0.005, 1.175, 0.162, 0.162, ubone, cuff_mat if cuff_mat is not None else sleeve_mat),
-                (s * 0.296, 0.005, 1.152, 0.145, 0.145, ubone, skin_idx),
+                (s * 0.235, 0.00, 1.335, 0.148, 0.158, {"Chest": 0.4, ubone: 0.6}, sleeve_mat),
+                (s * 0.275, 0.00, 1.250, 0.160, 0.160, ubone, sleeve_mat),
+                (s * 0.292, 0.005, 1.175, 0.164, 0.164, ubone, cuff_mat if cuff_mat is not None else sleeve_mat),
+                (s * 0.296, 0.005, 1.152, 0.146, 0.146, ubone, skin_idx),
             ], sleeve_mat, chamfer=0.66)
-            # Bare bicep -> elbow -> forearm -> wrist
             add_lofted_tube(bm, vw, [
-                (s * 0.292, 0.005, 1.175, 0.132, 0.132, ubone, skin_idx),
-                (s * 0.310, 0.010, 1.075, 0.126, 0.126, {ubone: 0.5, fbone: 0.5}, skin_idx),
-                (s * 0.322, -0.015, 0.965, 0.122, 0.122, fbone, skin_idx),
-                (s * 0.332, -0.042, 0.865, 0.096, 0.098, fbone, skin_idx),
+                (s * 0.292, 0.005, 1.175, 0.134, 0.134, ubone, skin_idx),
+                (s * 0.310, 0.010, 1.075, 0.128, 0.128, {ubone: 0.5, fbone: 0.5}, skin_idx),
+                (s * 0.322, -0.015, 0.965, 0.124, 0.124, fbone, skin_idx),
+                (s * 0.332, -0.042, 0.865, 0.098, 0.100, fbone, skin_idx),
             ], skin_idx, chamfer=0.68)
         else:
-            # Continuous full jacket/hoodie/tunic sleeve with wrist cuff!
-            w_mid = 0.178 if puffy else 0.152
-            w_low = 0.172 if puffy else 0.138
+            w_mid = 0.180 if puffy else 0.154
+            w_low = 0.174 if puffy else 0.140
             cm = cuff_mat if cuff_mat is not None else sleeve_mat
             add_lofted_tube(bm, vw, [
-                (s * 0.235, 0.00, 1.335, 0.148, 0.158, {"Chest": 0.35, ubone: 0.65}, sleeve_mat),
+                (s * 0.235, 0.00, 1.335, 0.150, 0.160, {"Chest": 0.35, ubone: 0.65}, sleeve_mat),
                 (s * 0.280, 0.005, 1.205, w_mid, w_mid, ubone, sleeve_mat),
                 (s * 0.310, 0.010, 1.075, w_mid * 0.96, w_mid * 0.96, {ubone: 0.5, fbone: 0.5}, forearm_mat),
                 (s * 0.325, -0.020, 0.955, w_low, w_low, fbone, forearm_mat),
@@ -266,58 +267,55 @@ def build_seamless_arms(bm, vw, sleeve_mat, forearm_mat, skin_idx, skin_sh_idx, 
 
 
 def build_seamless_pants_and_shoes(bm, vw, pants_mat, shoe_mat, sole_mat, lace_mat, cuff_mat=None, toe_cap_mat=None, high_top=False, harem=False):
-    # Seamless Pelvis Block
     add_lofted_tube(bm, vw, [
-        (0, 0.00, 0.785, 0.395, 0.245, {"Hips": 0.7, "Thigh_L": 0.15, "Thigh_R": 0.15}, pants_mat),
-        (0, 0.00, 0.895, 0.415, 0.258, "Hips", pants_mat),
+        (0, 0.00, 0.785, 0.398, 0.248, {"Hips": 0.7, "Thigh_L": 0.15, "Thigh_R": 0.15}, pants_mat),
+        (0, 0.00, 0.895, 0.418, 0.260, "Hips", pants_mat),
     ], pants_mat, chamfer=0.66)
 
     for side, tbone, sbone in [(-1.0, "Thigh_L", "Shin_L"), (1.0, "Thigh_R", "Shin_R")]:
         s = side
-        w_th = 0.245 if harem else 0.192
-        w_kn = 0.255 if harem else 0.186
-        w_ank = 0.155 if harem else 0.182
+        w_th = 0.248 if harem else 0.194
+        w_kn = 0.258 if harem else 0.188
+        w_ank = 0.156 if harem else 0.184
         cm = cuff_mat if cuff_mat is not None else pants_mat
-        # Continuous Pant Leg (Hip -> Thigh -> Knee -> Calf -> Cuff)! Notice knee bends slightly forward (-Y) just like elf75b...jpg!
         add_lofted_tube(bm, vw, [
-            (s * 0.132, 0.00, 0.835, 0.195, 0.215, {"Hips": 0.4, tbone: 0.6}, pants_mat),
+            (s * 0.132, 0.00, 0.835, 0.196, 0.216, {"Hips": 0.4, tbone: 0.6}, pants_mat),
             (s * 0.142, -0.010, 0.665, w_th, w_th * 1.05, tbone, pants_mat),
             (s * 0.150, -0.025, 0.485, w_kn, w_kn * 1.04, {tbone: 0.5, sbone: 0.5}, pants_mat),
-            (s * 0.148, -0.005, 0.295, (0.235 if harem else 0.184), (0.245 if harem else 0.194), sbone, pants_mat),
+            (s * 0.148, -0.005, 0.295, (0.238 if harem else 0.186), (0.248 if harem else 0.196), sbone, pants_mat),
             (s * 0.146, 0.005, 0.165, w_ank * 1.04, w_ank * 1.08, sbone, cm),
             (s * 0.146, 0.005, 0.115, w_ank, w_ank * 1.05, sbone, cm),
         ], pants_mat, chamfer=0.66)
 
         if harem:
-            # Pointed golden-tipped Arabian slippers
             add_lofted_tube(bm, vw, [
-                (s * 0.146, -0.045, 0.018, 0.145, 0.265, sbone, shoe_mat),
-                (s * 0.146, -0.035, 0.095, 0.138, 0.235, sbone, shoe_mat),
-            ], shoe_mat, chamfer=0.65)
-            add_box(bm, vw, sbone, (s * 0.146, -0.185, 0.088), (0.075, 0.075, 0.068), lace_mat, rot=(-0.55, 0, 0), bevel=0.010)
+                (s * 0.146, -0.045, 0.018, 0.148, 0.268, sbone, shoe_mat),
+                (s * 0.146, -0.035, 0.095, 0.140, 0.238, sbone, shoe_mat),
+            ], shoe_mat, chamfer=0.66)
+            add_box(bm, vw, sbone, (s * 0.146, -0.185, 0.088), (0.076, 0.076, 0.068), lace_mat, rot=(-0.55, 0, 0), bevel=0.010)
         else:
             build_sculpted_sneaker(bm, vw, sbone, side, shoe_mat, sole_mat, lace_mat, toe_cap_mat, high_top)
 
 
 def build_sculpted_sneaker(bm, vw, sbone, side, upper_mat, sole_mat, lace_mat, toe_cap_mat=None, high_top=False):
     sx = side * 0.146
-    # Layered rubber sole
+    # Layered rubber midsole + outsole tread
     add_lofted_tube(bm, vw, [
-        (sx, -0.052, 0.002, 0.168, 0.305, sbone, sole_mat),
-        (sx, -0.052, 0.042, 0.164, 0.298, sbone, sole_mat),
-    ], sole_mat, chamfer=0.62)
-    # Sculpted sneaker body
-    top_z = 0.145 if high_top else 0.108
+        (sx, -0.052, 0.002, 0.172, 0.308, sbone, sole_mat),
+        (sx, -0.052, 0.044, 0.166, 0.300, sbone, sole_mat),
+    ], sole_mat, chamfer=0.64)
+    top_z = 0.148 if high_top else 0.110
     add_lofted_tube(bm, vw, [
-        (sx, -0.042, 0.042, 0.156, 0.275, sbone, upper_mat),
-        (sx, -0.025, 0.082, 0.148, 0.225, sbone, upper_mat),
-        (sx, 0.005, top_z, 0.136, 0.155, sbone, upper_mat),
-    ], upper_mat, chamfer=0.64)
+        (sx, -0.042, 0.044, 0.158, 0.278, sbone, upper_mat),
+        (sx, -0.025, 0.084, 0.150, 0.228, sbone, upper_mat),
+        (sx, 0.005, top_z, 0.138, 0.158, sbone, upper_mat),
+    ], upper_mat, chamfer=0.66)
     if toe_cap_mat is not None:
-        add_box(bm, vw, sbone, (sx, -0.155, 0.064), (0.148, 0.092, 0.048), toe_cap_mat, bevel=0.012)
-    # 3 crisp white shoelace bars!
+        add_box(bm, vw, sbone, (sx, -0.156, 0.064), (0.150, 0.094, 0.050), toe_cap_mat, bevel=0.012)
+    # Heel pull-tab + 3 crisp shoelace bars
+    add_box(bm, vw, sbone, (sx, 0.084, top_z - 0.015), (0.036, 0.016, 0.032), sole_mat, bevel=0.002)
     for i in range(3):
-        add_box(bm, vw, sbone, (sx, -0.068 - i * 0.028, 0.108 - i * 0.012), (0.086, 0.014, 0.012), lace_mat, rot=(-0.38, 0, 0), bevel=0.002)
+        add_box(bm, vw, sbone, (sx, -0.068 - i * 0.028, 0.110 - i * 0.012), (0.088, 0.015, 0.012), lace_mat, rot=(-0.38, 0, 0), bevel=0.002)
 
 
 def create_animations(arm_obj):
@@ -349,15 +347,17 @@ def create_animations(arm_obj):
         strip.action_frame_end = act.frame_range[1]
         arm_obj.animation_data.action = None
 
+    # In Blender Pose Mode on downward bones (head->tail = -Z_world), rx < 0 swings FORWARD (-Y_world),
+    # and rx > 0 swings BACKWARD (+Y_world, e.g. knee flexion).
     def anim_idle():
         for f, bob, breath in [(1, 0.0, 0.0), (20, 0.012, 0.022), (40, 0.0, 0.0)]:
             set_bone_rot("Hips", f, 0, 0, 0, (0, 0, bob))
             set_bone_rot("Chest", f, 0.02 + breath, 0, 0)
             set_bone_rot("Head", f, -0.02, 0, 0)
-            set_bone_rot("UpperArm_R", f, -0.36, 0, -0.05)
-            set_bone_rot("Forearm_R", f, -0.48, 0, 0)
-            set_bone_rot("UpperArm_L", f, -0.20, 0, 0.05)
-            set_bone_rot("Forearm_L", f, -0.32, 0, 0)
+            set_bone_rot("UpperArm_R", f, -0.42, 0, -0.04)
+            set_bone_rot("Forearm_R", f, -0.62, 0, 0)
+            set_bone_rot("UpperArm_L", f, -0.22, 0, 0.05)
+            set_bone_rot("Forearm_L", f, -0.34, 0, 0)
             set_bone_rot("Thigh_L", f, 0, 0, 0)
             set_bone_rot("Thigh_R", f, 0, 0, 0)
             set_bone_rot("Shin_L", f, 0, 0, 0)
@@ -365,11 +365,11 @@ def create_animations(arm_obj):
 
     def anim_run():
         frames = [
-            (1, 0.0, 0.56, -0.50, 0.22, 0.12, -0.52, 0.28),
-            (6, 0.035, 0.0, 0.0, 0.12, 0.48, -0.40, -0.08),
-            (11, 0.0, -0.50, 0.56, 0.12, 0.22, -0.30, -0.28),
-            (16, 0.035, 0.0, 0.0, 0.48, 0.12, -0.40, 0.12),
-            (21, 0.0, 0.56, -0.50, 0.22, 0.12, -0.52, 0.28),
+            (1, 0.0, -0.56, 0.50, 0.24, 0.14, -0.54, 0.26),
+            (6, 0.036, 0.0, 0.0, 0.14, 0.50, -0.44, -0.08),
+            (11, 0.0, 0.50, -0.56, 0.14, 0.24, -0.34, -0.28),
+            (16, 0.036, 0.0, 0.0, 0.50, 0.14, -0.44, 0.12),
+            (21, 0.0, -0.56, 0.50, 0.24, 0.14, -0.54, 0.26),
         ]
         for f, hip_z, tl, tr, sl, sr, arm_r, arm_l in frames:
             set_bone_rot("Hips", f, 0.06, 0, 0, (0, 0, hip_z))
@@ -379,8 +379,8 @@ def create_animations(arm_obj):
             set_bone_rot("Thigh_R", f, tr, 0, 0)
             set_bone_rot("Shin_L", f, sl, 0, 0)
             set_bone_rot("Shin_R", f, sr, 0, 0)
-            set_bone_rot("UpperArm_R", f, arm_r, 0, -0.05)
-            set_bone_rot("Forearm_R", f, -0.56, 0, 0)
+            set_bone_rot("UpperArm_R", f, arm_r, 0, -0.04)
+            set_bone_rot("Forearm_R", f, -0.62, 0, 0)
             set_bone_rot("UpperArm_L", f, arm_l, 0, 0.08)
             set_bone_rot("Forearm_L", f, -0.46, 0, 0)
 
@@ -392,7 +392,8 @@ def create_animations(arm_obj):
             set_bone_rot("Shin_L", f, 0.72, 0, 0)
             set_bone_rot("Thigh_R", f, -0.25, 0, 0)
             set_bone_rot("Shin_R", f, 0.45, 0, 0)
-            set_bone_rot("UpperArm_R", f, -0.45, 0, -0.12)
+            set_bone_rot("UpperArm_R", f, -0.48, 0, -0.10)
+            set_bone_rot("Forearm_R", f, -0.60, 0, 0)
             set_bone_rot("UpperArm_L", f, -0.28, 0, 0.18)
 
     def anim_slide():
@@ -404,7 +405,8 @@ def create_animations(arm_obj):
             set_bone_rot("Shin_L", f, 0.22, 0, 0)
             set_bone_rot("Thigh_R", f, -0.15, 0, 0)
             set_bone_rot("Shin_R", f, 1.04, 0, 0)
-            set_bone_rot("UpperArm_R", f, -0.48, 0, -0.05)
+            set_bone_rot("UpperArm_R", f, -0.52, 0, -0.04)
+            set_bone_rot("Forearm_R", f, -0.58, 0, 0)
             set_bone_rot("UpperArm_L", f, 0.20, 0, 0.16)
 
     make_action("Idle", anim_idle)
@@ -428,7 +430,6 @@ def attach_and_export(char_id: str, mats: list, build_fn, extra_fn=None):
     bm.verts.ensure_lookup_table()
     bm.verts.index_update()
 
-    # Extract per-bone weight lists before bm.free()
     bone_vert_weights = {b: [] for b in BONE_NAMES}
     for v, wdict in vweights.items():
         if v.is_valid:
@@ -486,29 +487,24 @@ def build_baso():
 
     def fn(bm, vw):
         build_seamless_head(bm, vw, 0, 1, 2, 4, nose_scale=1.10, brow_tilt=0.04, smirk=True, crown_mat=3)
-        # Sculpted long center-parted brown hair hugging temples & shoulders (exact match to elf75b...jpg!)
         for side, hmat in [(-1.0, 3), (1.0, 3)]:
-            # Top parted rounded sweep
             add_lofted_tube(bm, vw, [
-                (side * 0.072, -0.010, 1.705, 0.155, 0.285, "Head", hmat),
-                (side * 0.078, -0.008, 1.755, 0.142, 0.270, "Head", hmat),
-                (side * 0.062, 0.000, 1.778, 0.095, 0.225, "Head", hmat),
+                (side * 0.072, -0.010, 1.705, 0.158, 0.288, "Head", hmat),
+                (side * 0.078, -0.008, 1.756, 0.145, 0.272, "Head", hmat),
+                (side * 0.062, 0.000, 1.780, 0.098, 0.228, "Head", hmat),
             ], hmat, chamfer=0.68)
-            # Front temple lock framing face down past jawline!
             add_lofted_tube(bm, vw, [
-                (side * 0.145, -0.070, 1.385, 0.052, 0.115, "Head", 4),
-                (side * 0.162, -0.050, 1.525, 0.074, 0.170, "Head", hmat),
-                (side * 0.156, -0.030, 1.665, 0.080, 0.195, "Head", hmat),
-                (side * 0.125, -0.020, 1.745, 0.085, 0.185, "Head", hmat),
+                (side * 0.145, -0.070, 1.382, 0.054, 0.118, "Head", 4),
+                (side * 0.163, -0.050, 1.525, 0.076, 0.172, "Head", hmat),
+                (side * 0.157, -0.030, 1.665, 0.082, 0.198, "Head", hmat),
+                (side * 0.125, -0.020, 1.745, 0.086, 0.186, "Head", hmat),
             ], hmat, chamfer=0.68)
-        # Back hair drape
         add_lofted_tube(bm, vw, [
-            (0, 0.132, 1.395, 0.33, 0.085, "Head", 4),
-            (0, 0.145, 1.565, 0.34, 0.095, "Head", 3),
-            (0, 0.115, 1.725, 0.30, 0.105, "Head", 3),
+            (0, 0.132, 1.390, 0.335, 0.088, "Head", 4),
+            (0, 0.146, 1.565, 0.345, 0.098, "Head", 3),
+            (0, 0.115, 1.725, 0.305, 0.108, "Head", 3),
         ], 3, chamfer=0.66)
 
-        # Seamless Pullover Hoodie Torso (Ribbed hem -> Belly -> Chest -> Shoulders)
         add_lofted_tube(bm, vw, [
             (0, 0, 0.865, 0.415, 0.255, "Hips", 6),
             (0, 0, 0.935, 0.432, 0.268, {"Hips": 0.6, "Chest": 0.4}, 6),
@@ -517,20 +513,22 @@ def build_baso():
             (0, 0, 1.355, 0.475, 0.285, "Chest", 5),
             (0, 0.01, 1.390, 0.280, 0.220, "Chest", 5),
         ], 5, chamfer=0.66)
-        # White undershirt collar + Puffy Hoodie Collar/Hood + Kangaroo Pocket + Drawstrings
-        add_box(bm, vw, "Chest", (0, -0.105, 1.375), (0.115, 0.055, 0.038), 7, bevel=0.005)
+        add_box(bm, vw, "Chest", (0, -0.105, 1.375), (0.118, 0.055, 0.038), 7, bevel=0.005)
         add_lofted_tube(bm, vw, [
-            (0, 0.065, 1.365, 0.35, 0.22, "Chest", 5),
-            (0, 0.095, 1.445, 0.36, 0.20, "Chest", 6),
-            (0, 0.105, 1.485, 0.28, 0.14, "Chest", 5),
+            (0, 0.065, 1.365, 0.355, 0.225, "Chest", 5),
+            (0, 0.098, 1.448, 0.365, 0.205, "Chest", 6),
+            (0, 0.108, 1.490, 0.285, 0.145, "Chest", 5),
         ], 5, chamfer=0.68)
-        # Kangaroo pocket
         add_lofted_tube(bm, vw, [
-            (0, -0.140, 0.960, 0.285, 0.045, {"Hips": 0.3, "Chest": 0.7}, 6),
-            (0, -0.142, 1.105, 0.215, 0.042, "Chest", 6),
+            (0, -0.140, 0.960, 0.288, 0.046, {"Hips": 0.3, "Chest": 0.7}, 6),
+            (0, -0.142, 1.108, 0.218, 0.042, "Chest", 6),
         ], 6, chamfer=0.75)
         for sx in (-0.048, 0.048):
             add_cyl(bm, vw, "Chest", (sx, -0.150, 1.255), 0.009, 0.009, 0.155, 6, 6)
+            add_cyl(bm, vw, "Chest", (sx, -0.150, 1.170), 0.011, 0.010, 0.024, 6, 7)  # white/silver drawstring aglets
+        # Back denim pockets
+        for sx in (-0.095, 0.095):
+            add_box(bm, vw, "Hips", (sx, 0.128, 0.835), (0.092, 0.014, 0.098), 9, bevel=0.003)
 
         build_seamless_arms(bm, vw, 5, 5, 0, 1, cuff_mat=6, short_sleeve=False)
         build_seamless_pants_and_shoes(bm, vw, 8, 10, 7, 7, cuff_mat=9)
@@ -555,31 +553,27 @@ def build_nima():
 
     def fn(bm, vw):
         build_seamless_head(bm, vw, 0, 1, 2, 2, nose_scale=1.16, brow_tilt=0.10, crown_mat=2)
-        # Snug voluminous curly hair clusters all around crown, temples & nape!
         curls = [
-            (0.0, -0.10, 1.72, 0.125), (-0.09, -0.09, 1.71, 0.12), (0.09, -0.09, 1.71, 0.12),
-            (-0.145, -0.04, 1.68, 0.115), (0.145, -0.04, 1.68, 0.115),
-            (0.0, 0.0, 1.76, 0.145), (-0.10, 0.01, 1.75, 0.135), (0.10, 0.01, 1.75, 0.135),
-            (0.0, 0.10, 1.74, 0.14), (-0.11, 0.10, 1.72, 0.13), (0.11, 0.10, 1.72, 0.13),
-            (-0.162, 0.03, 1.63, 0.115), (0.162, 0.03, 1.63, 0.115),
-            (-0.158, 0.08, 1.55, 0.11), (0.158, 0.08, 1.55, 0.11),
-            (0.0, 0.145, 1.65, 0.135), (-0.09, 0.14, 1.62, 0.125), (0.09, 0.14, 1.62, 0.125),
-            (0.0, 0.148, 1.54, 0.13), (-0.08, 0.14, 1.51, 0.115), (0.08, 0.14, 1.51, 0.115),
+            (0.0, -0.10, 1.72, 0.128), (-0.09, -0.09, 1.71, 0.122), (0.09, -0.09, 1.71, 0.122),
+            (-0.145, -0.04, 1.68, 0.118), (0.145, -0.04, 1.68, 0.118),
+            (0.0, 0.0, 1.76, 0.148), (-0.10, 0.01, 1.75, 0.138), (0.10, 0.01, 1.75, 0.138),
+            (0.0, 0.10, 1.74, 0.142), (-0.11, 0.10, 1.72, 0.132), (0.11, 0.10, 1.72, 0.132),
+            (-0.162, 0.03, 1.63, 0.118), (0.162, 0.03, 1.63, 0.118),
+            (-0.158, 0.08, 1.55, 0.112), (0.158, 0.08, 1.55, 0.112),
+            (0.0, 0.145, 1.65, 0.138), (-0.09, 0.14, 1.62, 0.128), (0.09, 0.14, 1.62, 0.128),
+            (0.0, 0.148, 1.54, 0.132), (-0.08, 0.14, 1.51, 0.118), (0.08, 0.14, 1.51, 0.118),
         ]
         for idx, (cx, cy, cz, cs) in enumerate(curls):
             add_ico(bm, vw, "Head", (cx, cy, cz), (cs * 1.15, cs * 1.1, cs), 1, 2 if idx % 2 == 0 else 3, rot=(idx * 0.5, idx * 0.3, 0))
 
-        # Sculpted full beard wrapping jaw + moustache with tan lower-lip opening (exact match to k4txst...jpg!)
         add_lofted_tube(bm, vw, [
             (0, -0.035, 1.385, 0.205, 0.195, "Head", 2),
             (0, -0.030, 1.445, 0.295, 0.255, "Head", 2),
             (0, -0.015, 1.505, 0.318, 0.245, "Head", 2),
         ], 2, chamfer=0.66)
-        # Cheek skin cutout above beard + mouth opening + moustache
         add_box(bm, vw, "Head", (0, -0.155, 1.500), (0.135, 0.036, 0.030), 2, bevel=0.005)
         add_box(bm, vw, "Head", (0, -0.152, 1.474), (0.068, 0.028, 0.020), 1, bevel=0.003)
 
-        # Seamless Cream Tunic + Crimson Sash + Ornate Blue/Gold Vest
         add_lofted_tube(bm, vw, [
             (0, 0, 0.855, 0.435, 0.272, "Hips", 7),
             (0, 0, 0.985, 0.428, 0.268, {"Hips": 0.5, "Chest": 0.5}, 7),
@@ -587,16 +581,16 @@ def build_nima():
             (0, 0, 1.200, 0.445, 0.275, "Chest", 4),
             (0, 0, 1.365, 0.455, 0.270, "Chest", 4),
         ], 4, chamfer=0.66)
-        add_box(bm, vw, "Chest", (0, -0.125, 1.30), (0.055, 0.04, 0.14), 1)  # open V-neck
-        # Blue Vest Left/Right/Back + Ornate Gold Borders!
+        add_box(bm, vw, "Chest", (0, -0.125, 1.30), (0.055, 0.04, 0.14), 1)
         for side in (-1.0, 1.0):
             add_box(bm, vw, "Chest", (side * 0.135, -0.005, 1.190), (0.175, 0.285, 0.365), 5, bevel=0.012)
             add_box(bm, vw, "Chest", (side * 0.050, -0.146, 1.190), (0.024, 0.020, 0.360), 6, bevel=0.002)
             add_box(bm, vw, "Chest", (side * 0.135, -0.145, 1.018), (0.170, 0.020, 0.024), 6, bevel=0.002)
             add_box(bm, vw, "Chest", (side * 0.145, 0, 1.375), (0.155, 0.275, 0.022), 6, bevel=0.002)
-            add_box(bm, vw, "Chest", (side * 0.125, -0.148, 1.195), (0.046, 0.016, 0.046), 6, rot=(0, math.pi / 4, 0))
+            add_box(bm, vw, "Chest", (side * 0.125, -0.148, 1.215), (0.048, 0.016, 0.048), 6, rot=(0, math.pi / 4, 0))
+            add_box(bm, vw, "Chest", (side * 0.125, -0.148, 1.115), (0.034, 0.016, 0.034), 6, rot=(0, math.pi / 4, 0))
         add_box(bm, vw, "Chest", (0, 0.118, 1.190), (0.40, 0.065, 0.365), 5, bevel=0.010)
-        # Sash Knot + Draped Ends
+        add_box(bm, vw, "Chest", (0, 0.150, 1.210), (0.095, 0.016, 0.095), 6, rot=(0, math.pi / 4, 0))
         add_box(bm, vw, "Hips", (0.085, -0.145, 0.925), (0.095, 0.055, 0.095), 7, bevel=0.012)
         add_box(bm, vw, "Hips", (0.068, -0.150, 0.785), (0.072, 0.030, 0.225), 7, rot=(0, 0.08, 0), bevel=0.006)
         add_box(bm, vw, "Hips", (0.118, -0.142, 0.805), (0.065, 0.028, 0.185), 7, rot=(0, -0.10, 0), bevel=0.006)
@@ -623,11 +617,10 @@ def build_twins_towers():
 
     def fn(bm, vw):
         build_seamless_head(bm, vw, 0, 1, 2, 2, nose_scale=0.96, brow_tilt=0.20, smirk=True, crown_mat=2)
-        add_box(bm, vw, "Head", (0, -0.01, 1.742), (0.292, 0.275, 0.052), 2, bevel=0.014)
+        add_box(bm, vw, "Head", (0, -0.01, 1.745), (0.295, 0.278, 0.056), 2, bevel=0.014)
         for side in (-1.0, 1.0):
             add_box(bm, vw, "Head", (side * 0.150, 0.015, 1.655), (0.020, 0.20, 0.095), 3, bevel=0.004)
 
-        # Seamless Brazil #10 Jersey
         add_lofted_tube(bm, vw, [
             (0, 0, 0.865, 0.405, 0.245, "Hips", 4),
             (0, 0, 0.965, 0.420, 0.255, {"Hips": 0.4, "Chest": 0.6}, 4),
@@ -635,7 +628,6 @@ def build_twins_towers():
             (0, 0, 1.355, 0.465, 0.275, "Chest", 4),
             (0, 0.01, 1.385, 0.250, 0.200, "Chest", 5),
         ], 4, chamfer=0.66)
-        # Green polo collar flaps + CBF crest + crisp "10"
         for side in (-1.0, 1.0):
             add_box(bm, vw, "Chest", (side * 0.068, -0.085, 1.378), (0.085, 0.14, 0.034), 5, rot=(0.15, 0, side * -0.35), bevel=0.005)
         add_box(bm, vw, "Chest", (0.105, -0.142, 1.265), (0.056, 0.016, 0.066), 6, bevel=0.004)
@@ -649,25 +641,27 @@ def build_twins_towers():
             add_box(bm, vw, "Chest", (0.058 * -y_sign, y_pos, 1.145), (0.020, 0.014, 0.095), 5)
 
         build_seamless_arms(bm, vw, 4, 0, 0, 1, cuff_mat=5, short_sleeve=True)
+        # Green/yellow sporty sweatband on left wrist!
+        add_cyl(bm, vw, "Forearm_L", (-0.332, -0.042, 0.885), 0.056, 0.056, 0.036, 10, 5)
 
-        # Royal Blue Shorts + Seamless Bare Muscular Legs + Navy/White Sneakers!
         add_lofted_tube(bm, vw, [
             (0, 0, 0.785, 0.395, 0.245, {"Hips": 0.7, "Thigh_L": 0.15, "Thigh_R": 0.15}, 6),
             (0, 0, 0.885, 0.408, 0.252, "Hips", 6),
         ], 6, chamfer=0.66)
         for side, tbone, sbone in [(-1.0, "Thigh_L", "Shin_L"), (1.0, "Thigh_R", "Shin_R")]:
             s = side
-            # Shorts
             add_lofted_tube(bm, vw, [
-                (s * 0.132, 0.00, 0.835, 0.195, 0.210, {"Hips": 0.4, tbone: 0.6}, 6),
-                (s * 0.145, -0.012, 0.565, 0.202, 0.212, tbone, 6),
+                (s * 0.132, 0.00, 0.835, 0.196, 0.212, {"Hips": 0.4, tbone: 0.6}, 6),
+                (s * 0.145, -0.012, 0.565, 0.204, 0.214, tbone, 6),
             ], 6, chamfer=0.66)
-            # Bare muscular leg from thigh/knee to ankle!
+            # White athletic side stripe on shorts + high athletic socks!
+            add_box(bm, vw, tbone, (s * 0.242, -0.005, 0.695), (0.014, 0.032, 0.245), 7, bevel=0.002)
             add_lofted_tube(bm, vw, [
-                (s * 0.145, -0.012, 0.585, 0.148, 0.154, tbone, 0),
-                (s * 0.150, -0.022, 0.475, 0.138, 0.144, {tbone: 0.5, sbone: 0.5}, 0),
-                (s * 0.148, -0.005, 0.325, 0.144, 0.150, sbone, 0),
-                (s * 0.146, 0.005, 0.105, 0.105, 0.112, sbone, 0),
+                (s * 0.145, -0.012, 0.585, 0.150, 0.156, tbone, 0),
+                (s * 0.150, -0.022, 0.475, 0.140, 0.146, {tbone: 0.5, sbone: 0.5}, 0),
+                (s * 0.148, -0.005, 0.325, 0.146, 0.152, sbone, 0),
+                (s * 0.146, 0.005, 0.165, 0.116, 0.122, sbone, 7),
+                (s * 0.146, 0.005, 0.105, 0.108, 0.114, sbone, 7),
             ], 0, chamfer=0.68)
             build_sculpted_sneaker(bm, vw, sbone, side, 8, 7, 7)
 
@@ -693,23 +687,20 @@ def build_don_micio():
 
     def fn(bm, vw):
         build_seamless_head(bm, vw, 0, 1, 2, 3, nose_scale=1.02, brow_tilt=0.20, crown_mat=3)
-        # Swept-back biker pompadour/mullet!
-        add_box(bm, vw, "Head", (0, -0.025, 1.745), (0.305, 0.305, 0.075), 3, rot=(-0.10, 0, 0), bevel=0.016)
+        add_box(bm, vw, "Head", (0, -0.025, 1.748), (0.308, 0.308, 0.078), 3, rot=(-0.10, 0, 0), bevel=0.016)
         for side in (-1.0, 1.0):
-            add_box(bm, vw, "Head", (side * 0.155, 0.035, 1.60), (0.045, 0.185, 0.22), 3, bevel=0.010)
+            add_box(bm, vw, "Head", (side * 0.155, 0.035, 1.60), (0.046, 0.188, 0.22), 3, bevel=0.010)
         add_lofted_tube(bm, vw, [
-            (0, 0.138, 1.385, 0.31, 0.085, "Head", 3),
-            (0, 0.145, 1.565, 0.31, 0.095, "Head", 3),
-            (0, 0.120, 1.725, 0.29, 0.105, "Head", 3),
+            (0, 0.138, 1.385, 0.312, 0.088, "Head", 3),
+            (0, 0.146, 1.565, 0.315, 0.098, "Head", 3),
+            (0, 0.120, 1.725, 0.292, 0.108, "Head", 3),
         ], 3, chamfer=0.66)
 
-        # Cigar + glowing orange ember + smoke puffs!
         add_cyl(bm, vw, "Head", (-0.075, -0.205, 1.462), 0.016, 0.015, 0.135, 8, 9, rot=(1.38, 0, 0.28))
         add_cyl(bm, vw, "Head", (-0.090, -0.252, 1.454), 0.017, 0.017, 0.022, 8, 10, rot=(1.38, 0, 0.28))
         add_ico(bm, vw, "Head", (-0.108, -0.270, 1.525), (0.038, 0.038, 0.042), 1, 11)
         add_ico(bm, vw, "Head", (-0.125, -0.280, 1.595), (0.052, 0.048, 0.055), 1, 11)
 
-        # Inner dark-teal shirt + Leather Biker Jacket + Notched Lapels + Silver Zippers & Belt Buckle
         add_lofted_tube(bm, vw, [
             (0, 0, 0.875, 0.405, 0.245, "Hips", 7),
             (0, 0, 0.965, 0.415, 0.252, {"Hips": 0.4, "Chest": 0.6}, 6),
@@ -721,8 +712,12 @@ def build_don_micio():
             add_box(bm, vw, "Chest", (side * 0.082, -0.152, 1.245), (0.088, 0.024, 0.225), 4, rot=(0, side * -0.18, 0), bevel=0.005)
             add_cyl(bm, vw, "Chest", (side * 0.105, -0.166, 1.295), 0.010, 0.010, 0.010, 6, 5, rot=(math.pi / 2, 0, 0))
             add_box(bm, vw, "Chest", (side * 0.155, -0.152, 1.075), (0.012, 0.016, 0.092), 5, rot=(0, side * 0.24, 0))
+            # Biker shoulder strap + silver stud!
+            add_box(bm, vw, "Chest", (side * 0.175, 0.0, 1.382), (0.11, 0.065, 0.020), 4, bevel=0.004)
+            add_cyl(bm, vw, "Chest", (side * 0.145, 0.0, 1.394), 0.009, 0.009, 0.008, 6, 5)
         add_box(bm, vw, "Chest", (0, 0.118, 1.175), (0.44, 0.072, 0.405), 4, bevel=0.014)
-        add_box(bm, vw, "Hips", (0, -0.132, 0.935), (0.072, 0.024, 0.048), 5, bevel=0.004)  # silver buckle
+        add_box(bm, vw, "Hips", (0, 0.0, 0.935), (0.435, 0.268, 0.048), 4, bevel=0.005)
+        add_box(bm, vw, "Hips", (0, -0.138, 0.935), (0.076, 0.026, 0.052), 5, bevel=0.004)
 
         build_seamless_arms(bm, vw, 4, 4, 0, 1, cuff_mat=4, short_sleeve=False)
         build_seamless_pants_and_shoes(bm, vw, 7, 7, 8, 8, toe_cap_mat=8, high_top=True)
@@ -739,7 +734,7 @@ def build_epicalee():
     skin = make_mat("Epi_Skin", (0.76, 0.53, 0.38, 1.0))
     skin_sh = make_mat("Epi_SkinShade", (0.62, 0.41, 0.28, 1.0))
     dark = make_mat("Epi_Dark", (0.12, 0.09, 0.08, 1.0))
-    bald_mirror = make_mat("Epi_BaldMirror", (0.86, 0.64, 0.48, 1.0), roughness=0.08, metallic=0.18)
+    bald_mirror = make_mat("Epi_BaldMirror", (0.86, 0.64, 0.48, 1.0), roughness=0.06, metallic=0.22)
     neon = make_mat("Epi_NeonLime", (0.82, 0.98, 0.06, 1.0), 0.60)
     neon_sh = make_mat("Epi_NeonCollar", (0.68, 0.84, 0.05, 1.0), 0.65)
     pants = make_mat("Epi_Pants", (0.22, 0.24, 0.26, 1.0), 0.82)
@@ -749,7 +744,6 @@ def build_epicalee():
 
     def fn(bm, vw):
         build_seamless_head(bm, vw, 0, 1, 2, 2, nose_scale=1.0, brow_tilt=0.16, crown_mat=3)
-        # Seamless Neon-Lime T-Shirt
         add_lofted_tube(bm, vw, [
             (0, 0, 0.865, 0.410, 0.248, "Hips", 4),
             (0, 0, 0.965, 0.425, 0.258, {"Hips": 0.4, "Chest": 0.6}, 4),
@@ -757,7 +751,11 @@ def build_epicalee():
             (0, 0, 1.355, 0.475, 0.280, "Chest", 4),
             (0, 0.01, 1.385, 0.240, 0.195, "Chest", 5),
         ], 4, chamfer=0.66)
+        # Jogger waist drawstring + smart watch on right/left wrist
+        for sx in (-0.025, 0.025):
+            add_cyl(bm, vw, "Hips", (sx, -0.132, 0.855), 0.006, 0.006, 0.065, 6, 8)
         build_seamless_arms(bm, vw, 4, 0, 0, 1, cuff_mat=5, short_sleeve=True)
+        add_cyl(bm, vw, "Forearm_L", (-0.332, -0.042, 0.882), 0.055, 0.055, 0.024, 10, 2)
         build_seamless_pants_and_shoes(bm, vw, 6, 7, 8, 8)
 
     def extra_cap(arm_obj):
@@ -770,13 +768,14 @@ def build_epicalee():
         bm = bmesh.new()
         tmp = {}
         add_lofted_tube(bm, tmp, [
-            (0, 0.00, 1.655, 0.325, 0.305, "Head", 0),
-            (0, 0.005, 1.725, 0.312, 0.292, "Head", 0),
-            (0, 0.01, 1.772, 0.235, 0.220, "Head", 0),
+            (0, 0.00, 1.655, 0.328, 0.308, "Head", 0),
+            (0, 0.005, 1.725, 0.314, 0.294, "Head", 0),
+            (0, 0.01, 1.775, 0.236, 0.222, "Head", 0),
         ], 0, chamfer=0.66)
-        add_box(bm, tmp, "Head", (0, -0.154, 1.678), (0.122, 0.020, 0.038), 2, bevel=0.003)
-        add_box(bm, tmp, "Head", (0, -0.158, 1.662), (0.132, 0.020, 0.018), 1, bevel=0.002)
-        add_box(bm, tmp, "Head", (0, 0.215, 1.668), (0.215, 0.16, 0.024), 0, rot=(-0.08, 0, 0), bevel=0.006)
+        add_cyl(bm, tmp, "Head", (0, 0.01, 1.782), 0.022, 0.018, 0.016, 8, 1)  # top cap button
+        add_box(bm, tmp, "Head", (0, -0.155, 1.678), (0.124, 0.020, 0.038), 2, bevel=0.003)
+        add_box(bm, tmp, "Head", (0, -0.159, 1.662), (0.134, 0.020, 0.018), 1, bevel=0.002)
+        add_box(bm, tmp, "Head", (0, 0.218, 1.668), (0.218, 0.165, 0.024), 0, rot=(-0.08, 0, 0), bevel=0.006)
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bm.verts.ensure_lookup_table()
         bm.verts.index_update()
@@ -809,7 +808,6 @@ def build_lvi():
 
     def fn(bm, vw):
         build_seamless_head(bm, vw, 0, 1, 2, 2, nose_scale=0.98, brow_tilt=0.20)
-        # Seamless Black Tactical Shirt
         add_lofted_tube(bm, vw, [
             (0, 0, 0.865, 0.415, 0.252, "Hips", 3),
             (0, 0, 0.965, 0.430, 0.262, {"Hips": 0.4, "Chest": 0.6}, 3),
@@ -817,23 +815,26 @@ def build_lvi():
             (0, 0, 1.355, 0.480, 0.282, "Chest", 3),
             (0, 0.01, 1.385, 0.250, 0.200, "Chest", 4),
         ], 3, chamfer=0.66)
-        # Collar flaps, gold epaulets, flap chest pockets
         for side in (-1.0, 1.0):
             add_box(bm, vw, "Chest", (side * 0.068, -0.088, 1.378), (0.090, 0.135, 0.034), 4, rot=(0.18, 0, side * -0.32), bevel=0.004)
             add_box(bm, vw, "Chest", (side * 0.175, 0, 1.378), (0.115, 0.095, 0.024), 4, bevel=0.004)
             add_box(bm, vw, "Chest", (side * 0.175, 0, 1.390), (0.095, 0.020, 0.010), 6)
             add_box(bm, vw, "Chest", (side * 0.105, -0.146, 1.225), (0.102, 0.022, 0.102), 4, bevel=0.004)
-        # Diagonal Brown Leather Sling + Silver Buckle + Tactical Ammo Belt
         add_box(bm, vw, "Chest", (0.01, 0, 1.195), (0.068, 0.305, 0.44), 5, rot=(0, -0.62, 0), bevel=0.006)
         add_box(bm, vw, "Chest", (-0.045, -0.156, 1.255), (0.085, 0.024, 0.058), 7, rot=(0, -0.62, 0), bevel=0.004)
+        # Tactical shoulder radio mic
+        add_box(bm, vw, "Chest", (-0.115, -0.152, 1.325), (0.045, 0.032, 0.068), 2, bevel=0.004)
         add_box(bm, vw, "Hips", (0, 0, 0.935), (0.445, 0.275, 0.072), 5, bevel=0.008)
         add_box(bm, vw, "Hips", (0, -0.144, 0.935), (0.065, 0.024, 0.062), 7, bevel=0.004)
         for px, py in [(-0.185, -0.115), (0.185, -0.115), (-0.215, 0.02), (0.215, 0.02)]:
             add_box(bm, vw, "Hips", (px, py, 0.935), (0.076, 0.076, 0.112), 5, bevel=0.008)
 
         build_seamless_arms(bm, vw, 3, 0, 0, 1, cuff_mat=4, short_sleeve=True)
-        add_box(bm, vw, "UpperArm_L", (-0.352, 0, 1.265), (0.016, 0.065, 0.078), 7, bevel=0.003)  # sleeve shield patch
+        add_box(bm, vw, "UpperArm_L", (-0.352, 0, 1.265), (0.016, 0.065, 0.078), 7, bevel=0.003)
         build_seamless_pants_and_shoes(bm, vw, 3, 8, 8, 4, cuff_mat=8, high_top=True)
+        # Molded tactical knee-pads!
+        for side, sbone in [(-1.0, "Shin_L"), (1.0, "Shin_R")]:
+            add_box(bm, vw, sbone, (side * 0.150, -0.115, 0.475), (0.115, 0.032, 0.115), 8, bevel=0.008)
 
     attach_and_export("lvi", [skin, skin_sh, dark, uniform, uniform_hi, leather, gold, silver, boots], fn)
 

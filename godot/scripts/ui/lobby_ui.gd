@@ -257,7 +257,7 @@ func _build_ui() -> void:
 	leave_btn.custom_minimum_size = Vector2(0, 40)
 	leave_btn.pressed.connect(func():
 		NetworkManager.disconnect_all()
-		get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+		NetworkManager.change_scene_safe("res://scenes/main_menu.tscn")
 	)
 	c3_vb.add_child(leave_btn)
 
@@ -282,7 +282,7 @@ func _make_card(min_w: float) -> PanelContainer:
 
 func _refresh_lobby() -> void:
 	_syncing_ui = true
-	var is_host := multiplayer.is_server()
+	var is_host := NetworkManager.is_server_authority()
 	var ips := NetworkManager.get_local_ips()
 	var port := NetworkManager.host_port
 	if is_host:
@@ -312,7 +312,7 @@ func _refresh_lobby() -> void:
 	_start_btn.visible = is_host
 	_wait_lbl.visible = not is_host
 
-	var my_id := multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+	var my_id := NetworkManager.get_my_id()
 	var my_cid := GameConfig.selected_character_id
 	if NetworkManager.players.has(my_id):
 		my_cid = str(NetworkManager.players[my_id]["character_id"])

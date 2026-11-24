@@ -125,6 +125,10 @@ def build_and_export(filename: str, materials: list, build_fn):
         obj.data.materials.append(get_mat(*m_args))
     bm = bmesh.new()
     build_fn(bm)
+    # Mirror Y -> -Y so muzzle (-Y in builder) becomes +Y in Blender -> Godot -Z (FORWARD!), keeping +X right & +Z up!
+    bmesh.ops.scale(bm, vec=(1.0, -1.0, 1.0), verts=bm.verts)
+    for f in bm.faces:
+        f.normal_flip()
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(mesh)
     bm.free()
