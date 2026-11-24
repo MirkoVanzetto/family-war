@@ -28,15 +28,15 @@ Scarica direttamente l'archivio pronto per Windows dal repository:
 
 ## Comandi
 - `W A S D`: Movimento
-- `Spazio`: Salto (combina con `Shift`/`C` per **slide-hop** stile Krunker; tieni premuto con NIMA sul tappeto volante)
-- `Shift` / `C`: Scivolata (Slide)
+- `Spazio`: Salto (supporta jump-buffering e auto-bunny-hop tenendo premuto; tieni premuto con NIMA sul tappeto volante)
+- `Shift` / `Ctrl` / `C`: Scivolata **Slide-Hop stile Krunker** (salta con `Spazio`, tieni `Shift`/`C` mentre sei in aria per scivolare appena tocchi terra sterzando col mouse, e ripremi `Spazio` per concatenare gli hop!)
 - `Click Sinistro`: Spara / Corpo a Corpo
-- `Click Destro`: Mira (ADS / Ottica Cecchino)
+- `Click Destro`: Mira libera (ADS / Ottica Cecchino)
 - `1` / `2` / `3` o Rotella: Primaria / Secondaria / Corpo a Corpo
 - `R`: Ricarica
 - `Q`: Attiva Abilità Speciale BO3 (e lancia scimitarra con NIMA)
-- `TAB`: Tabellone punteggi
-- `ESC`: Menu Pausa & Impostazioni (Sensibilità Mouse, FOV, Volume)
+- `TAB`: Tabellone punteggi centrato (K/D, Agente, Punti)
+- `ESC`: Menu Pausa & Opzioni (Sensibilità Mouse, Sensibilità Mira/Cecchino, FOV, Volume, **Torna al Menu Principale**, **Esci dal Gioco**)
 
 ## Rigenerazione Asset & Build (Sviluppo)
 - Audio SFX procedurali: `python3 tools/generate_audio.py`

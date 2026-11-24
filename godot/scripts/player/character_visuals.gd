@@ -4,12 +4,16 @@ var _char_root: Node3D = null
 var _skeleton: Skeleton3D = null
 var _anim_player: AnimationPlayer = null
 var _hand_attach: BoneAttachment3D = null
+var _left_hand_attach: BoneAttachment3D = null
 var _held_weapon_node: Node3D = null
+var _phone_node: Node3D = null
 var _carpet_node: Node3D = null
 var _cat_node: Node3D = null
 var _cap_node: Node3D = null
 var _armor_aura: MeshInstance3D = null
 var _nametag: Label3D = null
+var _hp_bar_bg: MeshInstance3D = null
+var _hp_bar_fill: MeshInstance3D = null
 var _xray_marker: MeshInstance3D = null
 
 var _char_id: String = ""
@@ -38,25 +42,36 @@ func setup(char_id: String, display_name: String, team: int, is_local_player: bo
 				_hand_attach.bone_name = "Hand_R"
 				_skeleton.add_child(_hand_attach)
 
+				if char_id == "epicalee" and not is_local_player and _skeleton.find_bone("Forearm_L") >= 0:
+					_left_hand_attach = BoneAttachment3D.new()
+					_left_hand_attach.bone_name = "Forearm_L"
+					_skeleton.add_child(_left_hand_attach)
+					if ResourceLoader.exists("res://assets/models/weapons/smartphone.glb"):
+						var pres := load("res://assets/models/weapons/smartphone.glb") as PackedScene
+						if pres != null:
+							_phone_node = pres.instantiate()
+							_phone_node.position = Vector3(-0.02, 0.22, -0.06)
+							_phone_node.rotation_degrees = Vector3(65, 180, 0)
+							_left_hand_attach.add_child(_phone_node)
+
 			if is_local_player:
-				# Hide 3rd person mesh from local first-person camera while keeping shadow or hiding completely
 				_set_local_visibility(_char_root, false)
 
-	# NIMA Flying Carpet under feet
+	# NIMA Flying Carpet
 	if char_id == "nima_al_quarismi" and ResourceLoader.exists("res://assets/models/weapons/flying_carpet.glb"):
 		var cres := load("res://assets/models/weapons/flying_carpet.glb") as PackedScene
 		if cres != null:
 			_carpet_node = cres.instantiate()
-			_carpet_node.position = Vector3(0, 0.05, 0)
+			_carpet_node.position = Vector3(0, 0.04, 0)
 			_carpet_node.visible = false
 			add_child(_carpet_node)
 
-	# EPICALEE tuxedo cat companion beside him (visible for 3rd person & lobby/idle charm!)
+	# EPICALEE Tuxedo Cat companion
 	if char_id == "epicalee" and not is_local_player and ResourceLoader.exists("res://assets/models/weapons/cat_pet.glb"):
 		var cat_res := load("res://assets/models/weapons/cat_pet.glb") as PackedScene
 		if cat_res != null:
 			_cat_node = cat_res.instantiate()
-			_cat_node.position = Vector3(-0.65, 0.0, 0.15)
+			_cat_node.position = Vector3(-0.56, 0.0, 0.10)
 			add_child(_cat_node)
 
 	# LVI Kinetic Armor translucent shell
@@ -65,43 +80,71 @@ func setup(char_id: String, display_name: String, team: int, is_local_player: bo
 		var cyl := CylinderMesh.new()
 		cyl.top_radius = 0.56
 		cyl.bottom_radius = 0.56
-		cyl.height = 1.65
+		cyl.height = 1.68
 		cyl.radial_segments = 8
 		_armor_aura.mesh = cyl
 		_armor_aura.position = Vector3(0, 0.95, 0)
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.25, 0.65, 1.0, 0.25)
+		mat.albedo_color = Color(0.25, 0.68, 1.0, 0.25)
 		mat.emission_enabled = true
 		mat.emission = Color(0.25, 0.72, 1.0)
-		mat.emission_energy_multiplier = 1.2
+		mat.emission_energy_multiplier = 1.3
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_armor_aura.material_override = mat
 		_armor_aura.visible = false
 		add_child(_armor_aura)
 
 	if not is_local_player:
-		# Floating Team Nametag
+		# Floating Team Nametag + Krunker-style 3D Overhead Health Bar!
 		_nametag = Label3D.new()
 		_nametag.text = display_name
-		_nametag.position = Vector3(0, 2.08, 0)
+		_nametag.position = Vector3(0, 2.22, 0)
 		_nametag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		_nametag.font_size = 38
-		_nametag.outline_size = 8
-		_nametag.pixel_size = 0.0045
-		update_team_label(team)
+		_nametag.font_size = 42
+		_nametag.outline_size = 10
+		_nametag.pixel_size = 0.0046
 		add_child(_nametag)
 
-		# Vision Pulse X-Ray Marker (hidden unless local team activated Vision Pulse)
+		_hp_bar_bg = MeshInstance3D.new()
+		var bg_quad := QuadMesh.new()
+		bg_quad.size = Vector2(0.86, 0.10)
+		_hp_bar_bg.mesh = bg_quad
+		_hp_bar_bg.position = Vector3(0, 2.02, 0)
+		var bg_mat := StandardMaterial3D.new()
+		bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bg_mat.albedo_color = Color(0.08, 0.09, 0.11, 0.85)
+		bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		bg_mat.billboard_keep_scale = true
+		_hp_bar_bg.material_override = bg_mat
+		add_child(_hp_bar_bg)
+
+		_hp_bar_fill = MeshInstance3D.new()
+		var fill_quad := QuadMesh.new()
+		fill_quad.size = Vector2(0.82, 0.068)
+		_hp_bar_fill.mesh = fill_quad
+		_hp_bar_fill.position = Vector3(0, 2.02, 0.005)
+		var fill_mat := StandardMaterial3D.new()
+		fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fill_mat.albedo_color = Color(0.28, 0.88, 0.38)
+		fill_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		fill_mat.billboard_keep_scale = true
+		_hp_bar_fill.material_override = fill_mat
+		add_child(_hp_bar_fill)
+
+		update_team_label(team)
+
+		# Vision Pulse X-Ray Marker
 		_xray_marker = MeshInstance3D.new()
 		var box := BoxMesh.new()
-		box.size = Vector3(0.70, 1.72, 0.55)
+		box.size = Vector3(0.72, 1.76, 0.56)
 		_xray_marker.mesh = box
 		_xray_marker.position = Vector3(0, 0.92, 0)
 		var xmat := StandardMaterial3D.new()
-		xmat.albedo_color = Color(1.0, 0.18, 0.15, 0.42)
+		xmat.albedo_color = Color(1.0, 0.18, 0.15, 0.45)
 		xmat.emission_enabled = true
 		xmat.emission = Color(1.0, 0.22, 0.16)
-		xmat.emission_energy_multiplier = 2.2
+		xmat.emission_energy_multiplier = 2.4
 		xmat.no_depth_test = true
 		xmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_xray_marker.material_override = xmat
@@ -113,12 +156,28 @@ func update_team_label(team: int) -> void:
 	if _nametag == null:
 		return
 	var mode: String = str(NetworkManager.lobby_config.get("mode", "TCT"))
-	if mode == "FFA":
-		_nametag.modulate = Color(1.0, 0.48, 0.25)
-	elif team == 0:
-		_nametag.modulate = Color(0.32, 0.72, 1.0)
-	else:
-		_nametag.modulate = Color(1.0, 0.30, 0.28)
+	var col := Color(1.0, 0.42, 0.22)
+	if mode != "FFA":
+		col = Color(0.32, 0.76, 1.0) if team == 0 else Color(1.0, 0.28, 0.26)
+	_nametag.modulate = col
+	if _hp_bar_fill != null and _hp_bar_fill.material_override is StandardMaterial3D:
+		(_hp_bar_fill.material_override as StandardMaterial3D).albedo_color = col
+
+
+func set_overhead_visible(flag: bool) -> void:
+	if _nametag != null:
+		_nametag.visible = flag
+	if _hp_bar_bg != null:
+		_hp_bar_bg.visible = flag
+	if _hp_bar_fill != null:
+		_hp_bar_fill.visible = flag
+
+
+func update_overhead_hp(hp_ratio: float) -> void:
+	if _hp_bar_fill == null:
+		return
+	var r := clampf(hp_ratio, 0.0, 1.0)
+	_hp_bar_fill.scale.x = maxf(0.001, r)
 
 
 func set_equipped_weapon(weapon_id: String, is_local_player: bool) -> void:
@@ -139,6 +198,8 @@ func set_equipped_weapon(weapon_id: String, is_local_player: bool) -> void:
 	if res == null:
 		return
 	_held_weapon_node = res.instantiate()
+	var is_two := bool(w.get("two_handed", false))
+	_held_weapon_node.scale = Vector3.ONE * (1.28 if is_two else 1.15)
 	_held_weapon_node.position = Vector3(0.0, 0.08, -0.05)
 	_held_weapon_node.rotation_degrees = Vector3(-85, 0, 0)
 	_hand_attach.add_child(_held_weapon_node)
@@ -150,18 +211,14 @@ func update_visual_state(delta: float, anim_state: String, upside_down: bool, ca
 			_anim_player.play(anim_state, 0.12)
 			_current_anim = anim_state
 
-	# LVI Upside-Down flip!
 	if _char_root != null:
 		var target_rz := PI if upside_down else 0.0
-		var target_y := 1.78 if upside_down else 0.0
+		var target_y := 1.80 if upside_down else 0.0
 		_char_root.rotation.z = lerpf(_char_root.rotation.z, target_rz, minf(1.0, delta * 14.0))
 		_char_root.position.y = lerpf(_char_root.position.y, target_y, minf(1.0, delta * 14.0))
 
 	if _armor_aura != null:
 		_armor_aura.visible = upside_down
-
-	if _nametag != null:
-		_nametag.position.y = 2.08
 
 	if _carpet_node != null:
 		_carpet_node.visible = carpet_on

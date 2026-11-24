@@ -2,6 +2,8 @@ extends Control
 
 var _sens_slider: HSlider
 var _sens_val: Label
+var _ads_slider: HSlider
+var _ads_val: Label
 var _fov_slider: HSlider
 var _fov_val: Label
 var _vol_slider: HSlider
@@ -10,56 +12,70 @@ var _vol_val: Label
 
 func _ready() -> void:
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.03, 0.04, 0.06, 0.72)
+	bg.color = Color(0.02, 0.03, 0.06, 0.78)
 	add_child(bg)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.custom_minimum_size = Vector2(460, 410)
+	panel.custom_minimum_size = Vector2(520, 0)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.10, 0.12, 0.16, 0.96)
-	sb.border_color = Color(0.95, 0.72, 0.18)
+	sb.bg_color = Color(0.09, 0.11, 0.16, 0.98)
+	sb.border_color = Color(0.98, 0.78, 0.20)
 	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(10)
+	sb.set_corner_radius_all(12)
 	panel.add_theme_stylebox_override("panel", sb)
-	add_child(panel)
+	center.add_child(panel)
 
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_left", 26)
+	margin.add_theme_constant_override("margin_right", 26)
 	margin.add_theme_constant_override("margin_top", 20)
 	margin.add_theme_constant_override("margin_bottom", 20)
 	panel.add_child(margin)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 14)
+	vb.add_theme_constant_override("separation", 10)
 	margin.add_child(vb)
 
 	var title := Label.new()
-	title.text = "PAUSA & IMPOSTAZIONI"
+	title.text = "OPZIONI & MENU PAUSA [ESC]"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 24)
-	title.add_theme_color_override("font_color", Color(0.98, 0.80, 0.25))
+	title.add_theme_color_override("font_color", Color(0.98, 0.80, 0.22))
 	vb.add_child(title)
 
-	# Sensitivity
+	# Mouse Sensitivity
 	_sens_val = Label.new()
 	vb.add_child(_sens_val)
 	_sens_slider = HSlider.new()
-	_sens_slider.min_value = 0.0006
+	_sens_slider.min_value = 0.0004
 	_sens_slider.max_value = 0.0065
 	_sens_slider.step = 0.0001
 	_sens_slider.value = GameConfig.mouse_sensitivity
 	_sens_slider.value_changed.connect(_on_sens_changed)
 	vb.add_child(_sens_slider)
 
+	# ADS / Scope Sensitivity
+	_ads_val = Label.new()
+	vb.add_child(_ads_val)
+	_ads_slider = HSlider.new()
+	_ads_slider.min_value = 0.20
+	_ads_slider.max_value = 1.00
+	_ads_slider.step = 0.05
+	_ads_slider.value = GameConfig.ads_sensitivity_mult
+	_ads_slider.value_changed.connect(_on_ads_changed)
+	vb.add_child(_ads_slider)
+
 	# FOV
 	_fov_val = Label.new()
 	vb.add_child(_fov_val)
 	_fov_slider = HSlider.new()
 	_fov_slider.min_value = 70.0
-	_fov_slider.max_value = 120.0
+	_fov_slider.max_value = 115.0
 	_fov_slider.step = 1.0
 	_fov_slider.value = GameConfig.fov
 	_fov_slider.value_changed.connect(_on_fov_changed)
@@ -79,33 +95,55 @@ func _ready() -> void:
 	_update_labels()
 
 	var controls_lbl := Label.new()
-	controls_lbl.text = "Comandi: WASD · Spazio Salto · Shift/C Slide-Hop · Q Abilità · R Ricarica · 1/2/3 Armi"
+	controls_lbl.text = "Slide-Hop Krunker: Salta [SPAZIO], tieni [SHIFT/C] in aria e ripremi [SPAZIO] appena atterri!"
 	controls_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
 	controls_lbl.add_theme_font_size_override("font_size", 13)
-	controls_lbl.add_theme_color_override("font_color", Color(0.74, 0.78, 0.84))
+	controls_lbl.add_theme_color_override("font_color", Color(0.72, 0.80, 0.90))
 	vb.add_child(controls_lbl)
 
 	var resume_btn := Button.new()
-	resume_btn.text = "RIPRENDI PARTITA"
-	resume_btn.custom_minimum_size = Vector2(0, 44)
+	resume_btn.text = "RIPRENDI PARTITA (ESC)"
+	resume_btn.custom_minimum_size = Vector2(0, 42)
 	resume_btn.pressed.connect(_on_resume)
 	vb.add_child(resume_btn)
 
+	if not NetworkManager.is_offline and multiplayer.is_server():
+		var lobby_btn := Button.new()
+		lobby_btn.text = "TORNA ALLA LOBBY"
+		lobby_btn.custom_minimum_size = Vector2(0, 40)
+		lobby_btn.pressed.connect(func(): NetworkManager.return_to_lobby_from_match())
+		vb.add_child(lobby_btn)
+
 	var leave_btn := Button.new()
-	leave_btn.text = "ESCI AL MENU PRINCIPALE"
-	leave_btn.custom_minimum_size = Vector2(0, 44)
-	leave_btn.pressed.connect(_on_leave)
+	leave_btn.text = "ABBANDONA E TORNA AL MENU PRINCIPALE"
+	leave_btn.custom_minimum_size = Vector2(0, 42)
+	leave_btn.modulate = Color(1.0, 0.78, 0.42)
+	leave_btn.pressed.connect(_on_leave_to_menu)
 	vb.add_child(leave_btn)
+
+	var quit_btn := Button.new()
+	quit_btn.text = "ESCI DAL GIOCO (CHIUDI)"
+	quit_btn.custom_minimum_size = Vector2(0, 38)
+	quit_btn.modulate = Color(1.0, 0.50, 0.48)
+	quit_btn.pressed.connect(func(): get_tree().quit())
+	vb.add_child(quit_btn)
 
 
 func _update_labels() -> void:
 	_sens_val.text = "Sensibilità Mouse: %.4f" % GameConfig.mouse_sensitivity
-	_fov_val.text = "FOV (Stile Krunker): %d°" % int(GameConfig.fov)
-	_vol_val.text = "Volume SFX: %d%%" % int(GameConfig.master_volume * 100.0)
+	_ads_val.text = "Sensibilità Mira / Cecchino (ADS): %d%%" % int(roundf(GameConfig.ads_sensitivity_mult * 100.0))
+	_fov_val.text = "Campo Visivo (FOV): %d°" % int(GameConfig.fov)
+	_vol_val.text = "Volume Effetti Sonori: %d%%" % int(roundf(GameConfig.master_volume * 100.0))
 
 
 func _on_sens_changed(v: float) -> void:
 	GameConfig.mouse_sensitivity = v
+	GameConfig.save_settings()
+	_update_labels()
+
+
+func _on_ads_changed(v: float) -> void:
+	GameConfig.ads_sensitivity_mult = v
 	GameConfig.save_settings()
 	_update_labels()
 
@@ -127,7 +165,7 @@ func _on_resume() -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
 
-func _on_leave() -> void:
+func _on_leave_to_menu() -> void:
 	NetworkManager.disconnect_all()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")

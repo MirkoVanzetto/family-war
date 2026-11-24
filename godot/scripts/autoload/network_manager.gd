@@ -277,6 +277,21 @@ func set_my_team(team_idx: int) -> void:
 	_rpc_update_player_choice.rpc_id(1, "", team_idx, "")
 
 
+func set_my_name(new_name: String) -> void:
+	var clean := new_name.strip_edges().substr(0, 18)
+	if clean.is_empty():
+		clean = "Soldato"
+	GameConfig.player_name = clean
+	GameConfig.save_settings()
+	if is_offline:
+		if players.has(1):
+			players[1]["name"] = clean
+		lobby_updated.emit()
+		return
+	if multiplayer.has_multiplayer_peer():
+		_rpc_update_player_choice.rpc_id(1, "", -1, clean)
+
+
 @rpc("any_peer", "call_local", "reliable")
 func _rpc_update_player_choice(char_id: String, team_idx: int, new_name: String) -> void:
 	if not multiplayer.is_server():

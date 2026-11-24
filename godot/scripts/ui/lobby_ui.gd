@@ -2,6 +2,7 @@ extends Control
 
 var _ip_banner: Label
 var _copy_ip_str: String = "127.0.0.1:7777"
+var _lobby_name_edit: LineEdit
 var _players_box: VBoxContainer
 var _char_buttons: Dictionary = {}
 var _char_info_lbl: Label
@@ -25,20 +26,20 @@ func _ready() -> void:
 
 func _build_ui() -> void:
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.color = Color(0.08, 0.09, 0.13)
 	add_child(bg)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 28)
-	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 22)
-	margin.add_theme_constant_override("margin_bottom", 22)
 	add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 26)
+	margin.add_theme_constant_override("margin_right", 26)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_bottom", 20)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 16)
+	vb.add_theme_constant_override("separation", 14)
 	margin.add_child(vb)
 
 	# Top IP Share Bar
@@ -47,8 +48,8 @@ func _build_ui() -> void:
 	vb.add_child(top_hb)
 
 	var title := Label.new()
-	title.text = "LOBBY MULTIPLAYER — FAMILY WAR"
-	title.add_theme_font_size_override("font_size", 28)
+	title.text = "LOBBY PRE-PARTITA — FAMILY WAR"
+	title.add_theme_font_size_override("font_size", 26)
 	title.add_theme_color_override("font_color", Color(0.98, 0.78, 0.20))
 	top_hb.add_child(title)
 
@@ -64,21 +65,39 @@ func _build_ui() -> void:
 	copy_btn.pressed.connect(func(): DisplayServer.clipboard_set(_copy_ip_str))
 	top_hb.add_child(copy_btn)
 
-	# Columns: [Choose Agent & Team] [Connected Players] [Match Settings]
+	# Columns: [Nickname + Agent & Team] [Connected Players] [Match Settings]
 	var cols := HBoxContainer.new()
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	cols.add_theme_constant_override("separation", 16)
 	vb.add_child(cols)
 
-	# Col 1: Agent & Team
-	var c1 := _make_card(360)
+	# Col 1: Pre-Match Player Name + Agent & Team
+	var c1 := _make_card(370)
 	cols.add_child(c1)
 	var c1_vb := VBoxContainer.new()
 	c1_vb.add_theme_constant_override("separation", 10)
 	c1.get_child(0).add_child(c1_vb)
 
+	# Pre-Match Nickname Input right inside Lobby!
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 8)
+	c1_vb.add_child(name_row)
+	var nl := Label.new()
+	nl.text = "IL TUO NOME:"
+	nl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.28))
+	name_row.add_child(nl)
+	_lobby_name_edit = LineEdit.new()
+	_lobby_name_edit.text = GameConfig.player_name
+	_lobby_name_edit.max_length = 18
+	_lobby_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_name_edit.text_changed.connect(func(t: String):
+		if not _syncing_ui:
+			NetworkManager.set_my_name(t)
+	)
+	name_row.add_child(_lobby_name_edit)
+
 	var c1_t := Label.new()
-	c1_t.text = "IL TUO AGENTE (BLOCCATO IN PARTITA)"
+	c1_t.text = "SCEGLI AGENTE (BLOCCATO IN PARTITA)"
 	c1_t.add_theme_font_size_override("font_size", 16)
 	c1_t.add_theme_color_override("font_color", Color(0.98, 0.78, 0.20))
 	c1_vb.add_child(c1_t)
@@ -93,7 +112,7 @@ func _build_ui() -> void:
 		var ch := GameConfig.get_character(cid)
 		var b := Button.new()
 		b.text = "%s\n(%d HP)" % [str(ch["name"]), int(ch["max_hp"])]
-		b.custom_minimum_size = Vector2(158, 52)
+		b.custom_minimum_size = Vector2(162, 50)
 		b.pressed.connect(func(): NetworkManager.set_my_character(cid))
 		grid.add_child(b)
 		_char_buttons[cid] = b
@@ -118,11 +137,11 @@ func _build_ui() -> void:
 
 	_char_info_lbl = Label.new()
 	_char_info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_char_info_lbl.add_theme_font_size_override("font_size", 14)
+	_char_info_lbl.add_theme_font_size_override("font_size", 13)
 	c1_vb.add_child(_char_info_lbl)
 
 	# Col 2: Connected Players
-	var c2 := _make_card(360)
+	var c2 := _make_card(350)
 	c2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(c2)
 	var c2_vb := VBoxContainer.new()
@@ -130,7 +149,7 @@ func _build_ui() -> void:
 	c2.get_child(0).add_child(c2_vb)
 
 	var c2_t := Label.new()
-	c2_t.text = "GIOCATORI IN LOBBY"
+	c2_t.text = "GIOCATORI CONNESSI IN LOBBY"
 	c2_t.add_theme_font_size_override("font_size", 16)
 	c2_t.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0))
 	c2_vb.add_child(c2_t)
@@ -224,7 +243,7 @@ func _build_ui() -> void:
 
 	_start_btn = Button.new()
 	_start_btn.text = "AVVIA PARTITA"
-	_start_btn.custom_minimum_size = Vector2(0, 50)
+	_start_btn.custom_minimum_size = Vector2(0, 48)
 	_start_btn.pressed.connect(func(): NetworkManager.start_match_from_lobby())
 	c3_vb.add_child(_start_btn)
 
@@ -234,7 +253,7 @@ func _build_ui() -> void:
 	c3_vb.add_child(_wait_lbl)
 
 	var leave_btn := Button.new()
-	leave_btn.text = "ESCI AL MENU"
+	leave_btn.text = "ABBANDONA LOBBY E TORNA AL MENU"
 	leave_btn.custom_minimum_size = Vector2(0, 40)
 	leave_btn.pressed.connect(func():
 		NetworkManager.disconnect_all()
@@ -293,17 +312,17 @@ func _refresh_lobby() -> void:
 	_start_btn.visible = is_host
 	_wait_lbl.visible = not is_host
 
-	# Selected character highlight
 	var my_id := multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
 	var my_cid := GameConfig.selected_character_id
 	if NetworkManager.players.has(my_id):
 		my_cid = str(NetworkManager.players[my_id]["character_id"])
+		if not _lobby_name_edit.has_focus():
+			_lobby_name_edit.text = str(NetworkManager.players[my_id]["name"])
 	for k in _char_buttons:
 		(_char_buttons[k] as Button).modulate = Color(1.0, 0.88, 0.35) if k == my_cid else Color(0.84, 0.86, 0.92)
 	var ch := GameConfig.get_character(my_cid)
 	_char_info_lbl.text = "%s — %s\n%s" % [str(ch["name"]), str(ch["ability_name"]), str(ch["ability_desc"])]
 
-	# Players list
 	for c in _players_box.get_children():
 		c.queue_free()
 	var ids: Array = NetworkManager.players.keys()
