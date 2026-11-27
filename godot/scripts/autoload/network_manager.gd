@@ -833,3 +833,47 @@ func _rpc_s2c_world_event(method_name: String, args: Array) -> void:
 	if world != null and is_instance_valid(world) and world.has_method(method_name):
 		world.callv(method_name, args)
 
+
+func request_midmatch_character_change(new_char_id: String) -> void:
+	if not match_active or not GameConfig.CHARACTERS.has(new_char_id):
+		return
+	GameConfig.selected_character_id = new_char_id
+	GameConfig.save_settings()
+	if is_offline or is_server_authority():
+		_server_apply_midmatch_char_change(1, new_char_id)
+	elif can_send_to_server():
+		_rpc_c2s_request_char_change.rpc_id(1, new_char_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_c2s_request_char_change(new_char_id: String) -> void:
+	if not match_active or not is_server_authority():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender <= 1 or not GameConfig.CHARACTERS.has(new_char_id):
+		return
+	_server_apply_midmatch_char_change(sender, new_char_id)
+
+
+func _server_apply_midmatch_char_change(pid: int, new_char_id: String) -> void:
+	if not players.has(pid) or not GameConfig.CHARACTERS.has(new_char_id):
+		return
+	players[pid]["character_id"] = new_char_id
+	var world := get_tree().current_scene
+	if world != null and is_instance_valid(world) and world.has_method("server_switch_player_character"):
+		var sp_info: Dictionary = world.server_switch_player_character(pid, new_char_id)
+		if not is_offline and not sp_info.is_empty():
+			for rp in get_ready_remote_peers():
+				_rpc_s2c_char_changed.rpc_id(rp, pid, new_char_id, sp_info["pos"], float(sp_info["yaw"]), players)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_s2c_char_changed(pid: int, new_char_id: String, spawn_pos: Vector3, spawn_yaw: float, updated_players: Dictionary) -> void:
+	players = _normalize_players_dict(updated_players)
+	if not match_active:
+		return
+	var p := _get_world_player(pid)
+	if p != null and p.has_method("apply_character_switch_local"):
+		p.apply_character_switch_local(new_char_id, spawn_pos, spawn_yaw)
+
+

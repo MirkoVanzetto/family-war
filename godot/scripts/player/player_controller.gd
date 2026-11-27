@@ -1,6 +1,8 @@
 extends CharacterBody3D
 
 signal local_hit_confirmed(damage_amount: int, world_pos: Vector3, is_headshot: bool, killed: bool)
+signal local_damage_taken(damage_amount: float, is_burn: bool)
+signal local_character_switched(new_char_id: String)
 
 const GRAVITY := 22.0
 const JUMP_VEL := 8.1
@@ -62,13 +64,18 @@ var ability_ready_notified: bool = false
 var ability_active_timer: float = 0.0
 var scimitar_recall_timer: float = 0.0
 
-# Status effects
+# Status effects (including Don Micio Winchester Incendiary Burn DoT)
 var is_upside_down: bool = false
 var carpet_active: bool = false
 var cap_removed: bool = false
 var annihilator_active: bool = false
 var flash_timer: float = 0.0
 var rainbow_slow_timer: float = 0.0
+var burn_timer: float = 0.0
+var burn_tick_accum: float = 0.0
+var burn_dps: float = 5.0
+var burn_attacker_id: int = 0
+var burn_attacker_team: int = 0
 
 # Overhead LOS cache
 var _los_check_timer: float = 0.0
@@ -309,13 +316,20 @@ func _physics_process(delta: float) -> void:
 		yaw = lerp_angle(yaw, _net_target_yaw, minf(1.0, delta * 18.0))
 		pitch = lerpf(pitch, _net_target_pitch, minf(1.0, delta * 18.0))
 
+	if NetworkManager.is_server_authority():
+		_tick_server_burn(delta)
+		if not is_alive:
+			return
+	else:
+		burn_timer = maxf(0.0, burn_timer - delta)
+
 	rotation.y = yaw
 	head_pivot.rotation.x = pitch
 	_update_hitbox_positions()
 
 	var local_xray := _should_show_xray_to_local()
 	var anim_name := _compute_anim_state() if is_owner_sim else _net_anim_state
-	visuals.update_visual_state(delta, anim_name, is_upside_down, carpet_active, cap_removed, local_xray)
+	visuals.update_visual_state(delta, anim_name, is_upside_down, carpet_active, cap_removed, local_xray, burn_timer > 0.0)
 	if not is_local_human:
 		var is_enemy := _is_enemy_of_local()
 		var show_tag := _should_show_overhead_tag(delta, is_enemy, local_xray)
@@ -334,6 +348,60 @@ func _physics_process(delta: float) -> void:
 		camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 22.0))
 		var horiz_speed := Vector2(velocity.x, velocity.z).length()
 		viewmodel.update_viewmodel(delta, horiz_speed, is_on_floor(), is_sliding, ads_alpha, is_reloading)
+
+
+func _tick_server_burn(delta: float) -> void:
+	if burn_timer <= 0.0 or not is_alive:
+		return
+	time_since_damage = 0.0
+	var prev_burn := burn_timer
+	burn_timer = maxf(0.0, burn_timer - delta)
+	burn_tick_accum += delta
+	while burn_tick_accum >= 0.98 and is_alive:
+		burn_tick_accum -= 0.98
+		var world := get_tree().current_scene
+		if world != null and world.has_method("damage_player_by_id_detailed"):
+			world.damage_player_by_id_detailed(player_id, burn_dps, burn_attacker_id, burn_attacker_team, "Winchester (Bruciatura)", false, false, true)
+	if prev_burn > 0.0 and burn_timer <= 0.0 and is_alive:
+		burn_tick_accum = 0.0
+		if not NetworkManager.is_offline:
+			NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_sync_burn", [0.0])
+
+
+func server_apply_burn(duration: float, dps: float, atk_id: int, atk_team: int) -> void:
+	if not is_alive:
+		return
+	var was_burning := burn_timer > 0.0
+	burn_timer = maxf(burn_timer, duration)
+	burn_dps = dps
+	burn_attacker_id = atk_id
+	burn_attacker_team = atk_team
+	if not was_burning:
+		burn_tick_accum = 0.0
+	if not NetworkManager.is_offline:
+		NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_sync_burn", [burn_timer])
+
+
+func net_s2c_sync_burn(new_burn_timer: float) -> void:
+	burn_timer = new_burn_timer
+
+
+func server_add_ability_charge(bonus: float) -> void:
+	if ability_active_timer > 0.0 or bonus <= 0.0:
+		return
+	ability_charge = minf(100.0, ability_charge + bonus)
+	if ability_charge >= 100.0 and not ability_ready_notified and is_local_human:
+		ability_ready_notified = true
+		AudioManager.play_2d("ability_ready", 0.02)
+	if not NetworkManager.is_offline and not is_bot and player_id > 1:
+		NetworkManager.send_s2c_player_event(player_id, player_id, "net_s2c_sync_ability_charge", [ability_charge])
+
+
+func net_s2c_sync_ability_charge(new_charge: float) -> void:
+	ability_charge = maxf(ability_charge, new_charge)
+	if ability_charge >= 100.0 and not ability_ready_notified and is_local_human:
+		ability_ready_notified = true
+		AudioManager.play_2d("ability_ready", 0.02)
 
 
 func _tick_ability_and_status(delta: float) -> void:
@@ -700,6 +768,9 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: PackedV
 	var any_hit := false
 	var any_headshot := false
 	var any_kill := false
+	var burn_dur := float(w.get("burn_duration", 0.0))
+	var burn_dps_val := float(w.get("burn_dps", 5.0))
+	var burned_targets: Dictionary = {}
 
 	for d in dirs:
 		var dir := d.normalized()
@@ -742,6 +813,8 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: PackedV
 							any_headshot = true
 						if bool(outcome.get("killed", false)):
 							any_kill = true
+						elif burn_dur > 0.0:
+							burned_targets[target_id] = true
 			elif wallbang:
 				var probe_start := hit_pos + dir * 0.95
 				var q2 := PhysicsRayQueryParameters3D.create(probe_start, end_pos)
@@ -770,11 +843,15 @@ func _server_process_hitscan(origin: Vector3, muzzle_pos: Vector3, dirs: PackedV
 									any_kill = true
 
 		if not is_melee:
-			var tracer_col := Color(1.0, 0.82, 0.22) if (wallbang or wid == "sniper_hunter") else Color(1.0, 0.94, 0.68)
+			var tracer_col := Color(1.0, 0.45, 0.10) if wid == "lever_shotgun" else (Color(1.0, 0.82, 0.22) if (wallbang or wid == "sniper_hunter") else Color(1.0, 0.94, 0.68))
 			var did_impact := not res.is_empty()
 			_spawn_tracer_local(muzzle_pos, hit_pos, tracer_col, wid, did_impact, hit_player)
 			if not NetworkManager.is_offline:
 				NetworkManager.broadcast_s2c_player_event(player_id, "net_s2c_tracer", [muzzle_pos, hit_pos, tracer_col, wid, did_impact, hit_player], 0, true)
+
+	if burn_dur > 0.0 and world != null and world.has_method("apply_burn_to_player"):
+		for bt_id in burned_targets:
+			world.apply_burn_to_player(int(bt_id), burn_dur, burn_dps_val, player_id, team)
 
 	if any_hit and not is_bot:
 		var dmg_int := maxi(1, int(roundf(total_dmg_dealt)))
@@ -1131,12 +1208,20 @@ func server_take_damage_detailed(raw_amount: float, attacker_id: int, weapon_nam
 		elif not is_headshot:
 			dmg *= 0.12
 
+	var is_burn_hit := ("Bruciatura" in weapon_name)
 	time_since_damage = 0.0
 	hp = maxf(0.0, hp - dmg)
+
+	if is_local_human:
+		_trigger_local_damaged_fx(dmg, is_burn_hit)
+	elif not NetworkManager.is_offline and not is_bot and player_id > 1:
+		NetworkManager.send_s2c_player_event(player_id, player_id, "net_s2c_damaged", [hp, dmg, is_burn_hit])
 
 	if hp <= 0.0:
 		is_alive = false
 		respawn_timer = 3.0
+		burn_timer = 0.0
+		burn_tick_accum = 0.0
 		_end_ability()
 		net_s2c_died()
 		if not NetworkManager.is_offline:
@@ -1146,6 +1231,17 @@ func server_take_damage_detailed(raw_amount: float, attacker_id: int, weapon_nam
 	else:
 		_broadcast_hp_sync()
 		return {"valid_hit": true, "actual_damage": dmg, "killed": false}
+
+
+func net_s2c_damaged(new_hp: float, dmg_amt: float, is_burn_hit: bool) -> void:
+	hp = new_hp
+	if is_local_human:
+		_trigger_local_damaged_fx(dmg_amt, is_burn_hit)
+
+
+func _trigger_local_damaged_fx(dmg_amt: float, is_burn_hit: bool) -> void:
+	AudioManager.play_2d("burn_tick" if is_burn_hit else "hurt", 0.05, -2.0 if is_burn_hit else -0.5)
+	local_damage_taken.emit(dmg_amt, is_burn_hit)
 
 
 func server_take_damage(raw_amount: float, attacker_id: int, weapon_name: String, is_headshot: bool, is_explosion: bool = false) -> bool:
@@ -1172,6 +1268,8 @@ func net_s2c_died() -> void:
 	is_sliding = false
 	flash_timer = 0.0
 	rainbow_slow_timer = 0.0
+	burn_timer = 0.0
+	burn_tick_accum = 0.0
 	visible = false
 	body_hitbox.monitorable = false
 	head_hitbox.monitorable = false
@@ -1191,6 +1289,8 @@ func net_s2c_respawn(spawn_pos: Vector3, spawn_yaw: float) -> void:
 	_air_peak_horiz = 0.0
 	flash_timer = 0.0
 	rainbow_slow_timer = 0.0
+	burn_timer = 0.0
+	burn_tick_accum = 0.0
 	global_position = spawn_pos
 	_net_target_pos = spawn_pos
 	velocity = Vector3.ZERO
@@ -1203,6 +1303,62 @@ func net_s2c_respawn(spawn_pos: Vector3, spawn_yaw: float) -> void:
 	visible = true
 	body_hitbox.monitorable = true
 	head_hitbox.monitorable = true
+
+
+func apply_character_switch_local(new_char_id: String, spawn_pos: Vector3, spawn_yaw: float) -> void:
+	if not GameConfig.CHARACTERS.has(new_char_id):
+		return
+	_end_ability_local()
+	char_id = new_char_id
+	var c := GameConfig.get_character(char_id)
+	max_hp = float(c["max_hp"])
+	hp = max_hp
+	speed_mult = float(c["speed_mult"])
+	damage_mult = float(c["damage_mult"])
+	weapon_slots = [str(c["primary"]), str(c["secondary"]), str(c["melee"])]
+	_reset_mags()
+
+	ability_charge = 0.0
+	ability_ready_notified = false
+	ability_active_timer = 0.0
+	scimitar_recall_timer = 0.0
+	burn_timer = 0.0
+	burn_tick_accum = 0.0
+	flash_timer = 0.0
+	rainbow_slow_timer = 0.0
+	is_sliding = false
+	ads_alpha = 0.0
+	ads_held = false
+	time_since_damage = 99.0
+
+	is_alive = true
+	respawn_timer = 0.0
+	global_position = spawn_pos
+	_net_target_pos = spawn_pos
+	velocity = Vector3.ZERO
+	yaw = spawn_yaw
+	_net_target_yaw = spawn_yaw
+	pitch = 0.0
+	_net_target_pitch = 0.0
+	rotation.y = yaw
+	if head_pivot != null:
+		head_pivot.rotation.x = 0.0
+
+	if viewmodel != null:
+		viewmodel._current_weapon_id = ""
+		viewmodel.setup_character_style(char_id)
+	if visuals != null:
+		visuals.setup(char_id, display_name, team, is_local_human)
+	current_slot = -1
+	_apply_weapon_slot(0)
+
+	visible = true
+	body_hitbox.monitorable = true
+	head_hitbox.monitorable = true
+
+	if is_local_human:
+		AudioManager.play_2d("char_swap", 0.02)
+		local_character_switched.emit(char_id)
 
 
 # ==============================================================================

@@ -18,6 +18,10 @@ const SFX_PATHS := {
 	"ability_activate": "res://assets/audio/ability_activate.wav",
 	"flashbang": "res://assets/audio/flashbang.wav",
 	"step": "res://assets/audio/step.wav",
+	"hurt": "res://assets/audio/hurt.wav",
+	"burn_tick": "res://assets/audio/burn_tick.wav",
+	"heartbeat": "res://assets/audio/heartbeat.wav",
+	"char_swap": "res://assets/audio/char_swap.wav",
 }
 
 var _streams: Dictionary = {}
@@ -38,12 +42,19 @@ func _ready() -> void:
 	reload_custom_audio()
 	if DisplayServer.get_name() == "headless":
 		return
+	var master_idx := AudioServer.get_bus_index("Master")
+	if master_idx >= 0 and AudioServer.get_bus_effect_count(master_idx) == 0:
+		var lim := AudioEffectLimiter.new()
+		lim.ceiling_db = -0.6
+		lim.threshold_db = -4.0
+		AudioServer.add_bus_effect(master_idx, lim)
 	for key in SFX_PATHS:
 		var path: String = SFX_PATHS[key]
 		if ResourceLoader.exists(path):
 			_streams[key] = load(path)
-	for i in range(20):
+	for i in range(24):
 		var p := AudioStreamPlayer.new()
+		p.max_polyphony = 2
 		add_child(p)
 		_pool_2d.append(p)
 
@@ -235,7 +246,7 @@ func play_2d(sfx_id: String, pitch_jitter: float = 0.04, volume_db: float = 0.0)
 	p.play()
 
 
-func play_3d(sfx_id: String, pos: Vector3, pitch_jitter: float = 0.05, max_dist: float = 48.0, volume_db: float = 0.0) -> void:
+func play_3d(sfx_id: String, pos: Vector3, pitch_jitter: float = 0.05, max_dist: float = 56.0, volume_db: float = 0.0) -> void:
 	if DisplayServer.get_name() == "headless" or not _streams.has(sfx_id):
 		return
 	var tree := get_tree()
@@ -243,7 +254,11 @@ func play_3d(sfx_id: String, pos: Vector3, pitch_jitter: float = 0.05, max_dist:
 		return
 	var p := AudioStreamPlayer3D.new()
 	p.stream = _streams[sfx_id]
+	p.unit_size = 14.5
 	p.max_distance = max_dist
+	p.max_db = 2.0
+	p.attenuation_filter_cutoff_hz = 7800.0
+	p.attenuation_filter_db = -14.0
 	p.volume_db = volume_db
 	p.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
 	tree.current_scene.add_child(p)

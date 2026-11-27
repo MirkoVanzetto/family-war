@@ -11,7 +11,7 @@ from mathutils import Euler, Vector
 CHAR_DIR = "/home/antigravity/MirkoVanzetto/family-war/godot/assets/models/characters"
 PROP_DIR = "/home/antigravity/MirkoVanzetto/family-war/godot/assets/models/weapons"
 MAP_PATH = "/home/antigravity/MirkoVanzetto/family-war/godot/assets/models/maps/nuketown.glb"
-OUT_DIR = "/tmp/fw_renders_v3"
+OUT_DIR = "/tmp/fw_renders_v4"
 os.makedirs(OUT_DIR, exist_ok=True)
 
 
@@ -124,7 +124,7 @@ def render_nuketown():
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
-    out_file = os.path.join(OUT_DIR, "nuketown_v3.png")
+    out_file = os.path.join(OUT_DIR, "nuketown_v4.png")
     scene.render.filepath = out_file
     bpy.ops.render.render(write_still=True)
     print(f"Rendered {out_file}")
@@ -134,8 +134,8 @@ def main():
     # Note: In Blender studio camera faces +Y (character faces -Y); weapons face +Y so rot Z=180 points weapon toward -Y!
     render_character("baso", [("sniper_hunter.glb", (0.22, -0.26, 0.96), (0, 0, 155), 1.0)])
     render_character("nima_al_quarismi", [("flying_carpet.glb", (0, 0, 0.02), (0, 0, 0), 1.0), ("scimitar.glb", (0.38, -0.20, 0.86), (75, 0, 160), 1.1)])
-    render_character("twins_towers", [("rainbow_bong.glb", (0.33, -0.22, 0.88), (10, 0, 180), 1.0)])
-    render_character("don_micio", [("heavy_pistol_45.glb", (0.34, -0.26, 0.92), (0, 0, 180), 1.15)])
+    render_character("twins_towers", [("rapid_smg.glb", (0.24, -0.26, 0.94), (0, 0, 160), 1.05), ("rainbow_bong.glb", (-0.34, -0.20, 0.88), (10, 0, 180), 1.0)])
+    render_character("don_micio", [("lever_shotgun.glb", (0.24, -0.28, 0.94), (0, 0, 156), 1.05)])
     render_character("epicalee", [("cat_pet.glb", (-0.52, -0.10, 0.0), (0, 0, 162), 1.1), ("smartphone.glb", (-0.30, -0.24, 1.00), (25, 0, 200), 1.0)])
     render_character("lvi", [("beretta_m16.glb", (0.20, -0.26, 0.96), (0, 0, 155), 1.0)])
     render_nuketown()

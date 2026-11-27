@@ -229,7 +229,108 @@ func run_all_checks() -> void:
 			push_error("FAIL: Sniper/Pistol hitbox radius forgiveness check failed!")
 			ok = false
 
-	# 9. Verify Centered Match Over Modal & Scene Cleanup
+	# 9. Verify v4 >2x Ability Charge Time & All 21 Imported DSP Audio SFX!
+	for cid in GameConfig.CHARACTER_ORDER:
+		var cdict := GameConfig.get_character(cid)
+		var crate := float(cdict["ability_charge_rate"])
+		if crate > 2.0:
+			push_error("FAIL: Character %s ability_charge_rate=%.2f is not >=2x slower (expected <= 2.0)!" % [cid, crate])
+			ok = false
+	for sfx_name in AudioManager.SFX_PATHS:
+		var sfx_path := str(AudioManager.SFX_PATHS[sfx_name])
+		var sfx_res := load(sfx_path) as AudioStream
+		if sfx_res == null:
+			push_error("FAIL: AudioManager SFX '%s' failed to load at %s" % [sfx_name, sfx_path])
+			ok = false
+	for req_sfx in ["hurt", "burn_tick", "heartbeat", "char_swap"]:
+		if not AudioManager.SFX_PATHS.has(req_sfx):
+			push_error("FAIL: AudioManager missing v4 SFX '%s'" % req_sfx)
+			ok = false
+	print("v4 >2x Ability Charge Rates & %d DSP SFX streams verified!" % AudioManager.SFX_PATHS.size())
+
+	# 10. Verify v4 Mid-Match Character Switch ([M] / NetworkManager.request_midmatch_character_change)!
+	local_p.ability_charge = 65.0
+	NetworkManager.request_midmatch_character_change("don_micio")
+	await get_tree().process_frame
+	print("Mid-Match Character Switch -> char_id=%s, max_hp=%.0f, primary=%s, ability_charge=%.2f" % [
+		local_p.char_id, local_p.max_hp, str(local_p.weapon_slots[0]), local_p.ability_charge
+	])
+	if local_p.char_id != "don_micio" or local_p.max_hp != 115.0 or str(local_p.weapon_slots[0]) != "lever_shotgun" or local_p.ability_charge >= 1.0:
+		push_error("FAIL: Mid-match character switch to don_micio failed!")
+		ok = false
+
+	# 11. Verify v4 Call of Duty Crimson Damage HUD Vignette (`local_damage_taken`)!
+	if enemy_bot != null:
+		var dmg_events := {"count": 0}
+		local_p.local_damage_taken.connect(func(_amt: float, _burn: bool):
+			dmg_events["count"] = int(dmg_events["count"]) + 1
+		)
+		world.damage_player_by_id_detailed(local_p.player_id, 40.0, enemy_bot.player_id, enemy_bot.team, "Rifle", false)
+		await get_tree().process_frame
+		var flash_a := float(world.hud.get("_damage_flash_alpha")) if world.hud != null else 0.0
+		print("CoD Damage Screen Vignette -> events=%d, hud._damage_flash_alpha=%.2f" % [int(dmg_events["count"]), flash_a])
+		if int(dmg_events["count"]) < 1 or flash_a <= 0.15:
+			push_error("FAIL: CoD crimson damage vignette did not trigger on local damage!")
+			ok = false
+		local_p.hp = local_p.max_hp
+
+	# 12. Verify v4 Don Micio Shotgun Burn DoT (-5 HP/sec for 3s) & Kill Attribution!
+	if enemy_bot != null:
+		var micio_kills_before := int(NetworkManager.players[local_p.player_id]["kills"])
+		enemy_bot.server_respawn_at(Vector3(0.0, 0.25, -8.0), 0.0)
+		enemy_bot.hp = 12.0 # 3 ticks of -5 HP/s = 15 burn damage -> must kill enemy_bot & credit Don Micio!
+		world.apply_burn_to_player(enemy_bot.player_id, 3.0, 5.0, local_p.player_id, local_p.team)
+		for _b in range(205):
+			await get_tree().physics_frame
+			if not enemy_bot.is_alive:
+				break
+		var micio_kills_after := int(NetworkManager.players[local_p.player_id]["kills"])
+		print("Don Micio Burn DoT Kill Check -> enemy_alive=%s, kills %d -> %d" % [
+			str(enemy_bot.is_alive), micio_kills_before, micio_kills_after
+		])
+		if enemy_bot.is_alive or micio_kills_after != micio_kills_before + 1:
+			push_error("FAIL: Don Micio 3s burn DoT (-5 HP/s) did not kill 12 HP enemy or credit Don Micio!")
+			ok = false
+
+	# 13. Verify v4 Twins Towers Clones Shoot (Strictly 0 Damage) & Bunny-Hop Intelligently!
+	if enemy_bot != null:
+		NetworkManager.request_midmatch_character_change("twins_towers")
+		await get_tree().process_frame
+		local_p.global_position = Vector3(0.0, 0.30, 6.0)
+		local_p.yaw = 0.0
+		local_p.rotation.y = 0.0
+		enemy_bot.server_respawn_at(Vector3(0.0, 0.30, -5.0), PI)
+		var full_enemy_hp: float = float(enemy_bot.max_hp)
+		enemy_bot.hp = full_enemy_hp
+		await get_tree().physics_frame
+		local_p.ability_charge = 100.0
+		local_p.try_activate_ability()
+		await get_tree().physics_frame
+
+		var decoys: Array[CharacterBody3D] = []
+		for ch in world.get_children():
+			if ch is CharacterBody3D and ch.get_script() != null and "decoy_clone.gd" in ch.get_script().resource_path:
+				decoys.append(ch as CharacterBody3D)
+		print("Twins Towers spawned decoy clones: %d" % decoys.size())
+		if decoys.size() < 2:
+			push_error("FAIL: Twins Towers did not spawn 2 decoy clones!")
+			ok = false
+		else:
+			var start_p0 := decoys[0].global_position
+			var saw_airborne_bhop := false
+			for _st in range(80):
+				await get_tree().physics_frame
+				if is_instance_valid(decoys[0]) and decoys[0].velocity.y > 1.5:
+					saw_airborne_bhop = true
+			var moved_dist := start_p0.distance_to(decoys[0].global_position) if is_instance_valid(decoys[0]) else 0.0
+			print("Twins Decoys -> moved=%.2fm, airborne_bhop=%s, target_enemy_hp=%.1f (expect %.1f)" % [
+				moved_dist, str(saw_airborne_bhop), enemy_bot.hp, full_enemy_hp
+			])
+			if moved_dist < 2.5 or not saw_airborne_bhop or absf(enemy_bot.hp - full_enemy_hp) > 0.01:
+				push_error("FAIL: Twins decoys failed bhop/navigation or dealt non-zero damage!")
+				ok = false
+
+	# 14. Verify Centered Match Over Modal & Scene Cleanup
 	NetworkManager._finish_match({"winner_text": "VITTORIA SQUADRA BLU!"})
 	await get_tree().process_frame
 	if world.match_over_root == null or not world.match_over_root.visible:
@@ -245,7 +346,7 @@ func run_all_checks() -> void:
 		sinst.queue_free()
 
 	if ok:
-		print("=== ALL FAMILY WAR v3 HEADLESS VERIFICATION CHECKS PASSED! ===")
+		print("=== ALL FAMILY WAR v4 HEADLESS VERIFICATION CHECKS PASSED! ===")
 		get_tree().quit(0)
 	else:
 		push_error("=== VERIFICATION FAILED ===")
@@ -300,8 +401,8 @@ func run_mp_host(port: int) -> void:
 		get_tree().quit(1)
 		return
 
-	print("[HOST] Entered GameWorld with local_player=%s and %d total players! Simulating 180 physics frames..." % [world.local_player.display_name, NetworkManager.players.size()])
-	for step in range(180):
+	print("[HOST] Entered GameWorld with local_player=%s and %d total players! Simulating 190 physics frames + mid-match swaps..." % [world.local_player.display_name, NetworkManager.players.size()])
+	for step in range(190):
 		await get_tree().physics_frame
 		if world != null and is_instance_valid(world) and world.local_player != null:
 			var lp: CharacterBody3D = world.local_player
@@ -313,9 +414,18 @@ func run_mp_host(port: int) -> void:
 			if step == 60:
 				lp.ability_charge = 100.0
 				lp.try_activate_ability()
+			if step == 105:
+				NetworkManager.request_midmatch_character_change("twins_towers")
 
 	if not NetworkManager.is_peer_world_ready(remote_pid):
 		push_error("FAIL: Remote client never completed world_ready handshake!")
+		get_tree().quit(1)
+		return
+
+	var client_char_on_host := str(NetworkManager.players.get(remote_pid, {}).get("character_id", ""))
+	print("[HOST] Client mid-match character synced on Host: %s (expect lvi)" % client_char_on_host)
+	if client_char_on_host != "lvi":
+		push_error("FAIL: Client mid-match character swap did not sync to Host! got=%s" % client_char_on_host)
 		get_tree().quit(1)
 		return
 
@@ -397,8 +507,8 @@ func run_mp_client(addr: String) -> void:
 		get_tree().quit(1)
 		return
 
-	print("[CLIENT] Entered GameWorld with local_player=%s! Simulating movement, weapon switch, shooting & ability..." % world.local_player.display_name)
-	for step in range(160):
+	print("[CLIENT] Entered GameWorld with local_player=%s! Simulating movement, weapon switch, shooting, ability & mid-match character swap..." % world.local_player.display_name)
+	for step in range(165):
 		await get_tree().physics_frame
 		if get_tree().current_scene != world:
 			break
@@ -412,6 +522,14 @@ func run_mp_client(addr: String) -> void:
 			if step == 50:
 				lp.ability_charge = 100.0
 				lp.try_activate_ability()
+			if step == 85:
+				NetworkManager.request_midmatch_character_change("lvi")
+
+	if world != null and is_instance_valid(world) and world.local_player != null:
+		if world.local_player.char_id != "lvi":
+			push_error("FAIL: Client local_player did not switch to lvi mid-match! got=%s" % world.local_player.char_id)
+			get_tree().quit(1)
+			return
 
 	var back_in_lobby := false
 	for _w in range(200):

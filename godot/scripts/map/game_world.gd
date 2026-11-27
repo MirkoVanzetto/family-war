@@ -5,6 +5,7 @@ var local_player: CharacterBody3D = null
 var hud: Control = null
 var scoreboard: Control = null
 var pause_menu: Control = null
+var char_select_menu: Control = null
 
 # Centered Match Over UI
 var match_over_root: Control = null
@@ -14,7 +15,7 @@ var _match_rows_box: VBoxContainer = null
 var _replay_btn: Button = null
 var _menu_btn: Button = null
 
-# Full-Scale Nuketown v3 Spawns (Godot X, Y, Z)
+# Full-Scale Nuketown v4 Spawns (Godot X, Y, Z)
 const TEAM0_SPAWNS := [
 	{"pos": Vector3(-48.5, 0.40, -14.0), "yaw": -PI * 0.5},
 	{"pos": Vector3(-48.5, 0.40, 2.0), "yaw": -PI * 0.5},
@@ -67,39 +68,49 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.42, 0.68, 0.92)
-	sky_mat.sky_horizon_color = Color(0.92, 0.83, 0.70)
-	sky_mat.ground_bottom_color = Color(0.62, 0.49, 0.34)
-	sky_mat.ground_horizon_color = Color(0.85, 0.75, 0.59)
+	sky_mat.sky_top_color = Color(0.38, 0.65, 0.92)
+	sky_mat.sky_horizon_color = Color(0.95, 0.84, 0.68)
+	sky_mat.ground_bottom_color = Color(0.60, 0.47, 0.33)
+	sky_mat.ground_horizon_color = Color(0.88, 0.76, 0.59)
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.76
+	env.ambient_light_energy = 0.72
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.88, 0.80, 0.68)
-	env.fog_density = 0.0018
+	env.fog_light_color = Color(0.90, 0.81, 0.67)
+	env.fog_density = 0.0015
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.04
+	if DisplayServer.get_name() != "headless":
+		env.glow_enabled = true
+		env.glow_intensity = 0.42
+		env.glow_bloom = 0.08
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+		env.ssao_enabled = true
+		env.ssao_radius = 1.15
+		env.ssao_intensity = 1.35
 
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_energy = 1.60
-	sun.light_color = Color(1.0, 0.95, 0.85)
-	sun.rotation_degrees = Vector3(-48.0, 35.0, 0.0)
+	sun.light_energy = 1.65
+	sun.light_color = Color(1.0, 0.94, 0.83)
+	sun.rotation_degrees = Vector3(-46.0, 36.0, 0.0)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 180.0
+	sun.directional_shadow_max_distance = 185.0
+	sun.shadow_blur = 1.15
 	add_child(sun)
 
-	# Warm interior OmniLights inside Green & Yellow Houses (1F & 2F) so interiors look bright & stylish!
+	# Warm interior OmniLights inside Green & Yellow Houses (1F & 2F)
 	for hx in [-29.5, 29.5]:
 		for hy in [3.9, 8.3]:
 			var lamp := OmniLight3D.new()
 			lamp.position = Vector3(hx, hy, 0.0)
 			lamp.light_color = Color(1.0, 0.91, 0.74)
-			lamp.light_energy = 1.15
-			lamp.omni_range = 17.5
+			lamp.light_energy = 1.18
+			lamp.omni_range = 18.0
 			lamp.shadow_enabled = false
 			add_child(lamp)
 
@@ -138,6 +149,12 @@ func _setup_ui() -> void:
 	scoreboard.visible = false
 	ui_layer.add_child(scoreboard)
 	scoreboard.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	char_select_menu = Control.new()
+	char_select_menu.set_script(load("res://scripts/ui/char_select_overlay_ui.gd"))
+	char_select_menu.visible = false
+	ui_layer.add_child(char_select_menu)
+	char_select_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	pause_menu = Control.new()
 	pause_menu.set_script(load("res://scripts/ui/pause_settings_ui.gd"))
@@ -295,6 +312,7 @@ func build_world_snapshot() -> Dictionary:
 				"hp": p.hp,
 				"alive": p.is_alive,
 				"slot": p.current_slot,
+				"char_id": p.char_id,
 			}
 	return {
 		"time_left": NetworkManager.match_time_remaining,
@@ -316,6 +334,8 @@ func apply_world_snapshot(snap: Dictionary) -> void:
 			var p: CharacterBody3D = player_nodes[pid]
 			if is_instance_valid(p) and not p.is_local_human:
 				var st: Dictionary = pstates[raw_pid]
+				if st.has("char_id") and p.char_id != str(st["char_id"]):
+					p.apply_character_switch_local(str(st["char_id"]), st["pos"], float(st["yaw"]))
 				p.global_position = st["pos"]
 				p._net_target_pos = st["pos"]
 				p.yaw = float(st["yaw"])
@@ -335,18 +355,39 @@ func _process(delta: float) -> void:
 		if NetworkManager.is_server_authority() and NetworkManager.match_time_remaining <= 0.0:
 			NetworkManager.end_match_by_timeout()
 
-	if Input.is_action_just_pressed("pause") and not NetworkManager.is_dedicated_server:
-		if match_over_root != null and not match_over_root.visible:
-			pause_menu.visible = not pause_menu.visible
-			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if pause_menu.visible else Input.MOUSE_MODE_CAPTURED)
+	if not NetworkManager.is_dedicated_server:
+		var match_over_open := (match_over_root != null and match_over_root.visible)
+		if Input.is_action_just_pressed("change_character") and not match_over_open and char_select_menu != null:
+			if pause_menu != null and pause_menu.visible:
+				pause_menu.visible = false
+			char_select_menu.visible = not char_select_menu.visible
+			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if char_select_menu.visible else Input.MOUSE_MODE_CAPTURED)
 
-	if scoreboard != null and not NetworkManager.is_dedicated_server:
-		var show_tab := Input.is_action_pressed("scoreboard") and (match_over_root == null or not match_over_root.visible) and (pause_menu == null or not pause_menu.visible)
-		scoreboard.visible = show_tab
+		if Input.is_action_just_pressed("pause") and not match_over_open:
+			if char_select_menu != null and char_select_menu.visible:
+				char_select_menu.visible = false
+				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+			elif pause_menu != null:
+				pause_menu.visible = not pause_menu.visible
+				Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if pause_menu.visible else Input.MOUSE_MODE_CAPTURED)
+
+		if scoreboard != null:
+			var any_modal := match_over_open or (pause_menu != null and pause_menu.visible) or (char_select_menu != null and char_select_menu.visible)
+			scoreboard.visible = Input.is_action_pressed("scoreboard") and not any_modal
+
+
+func open_character_selector() -> void:
+	if pause_menu != null:
+		pause_menu.visible = false
+	if char_select_menu != null:
+		char_select_menu.visible = true
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 
 func is_ui_blocking_gameplay() -> bool:
 	if pause_menu != null and pause_menu.visible:
+		return true
+	if char_select_menu != null and char_select_menu.visible:
 		return true
 	if match_over_root != null and match_over_root.visible:
 		return true
@@ -365,7 +406,7 @@ func is_local_player_enemy_of(other_id: int, other_team: int) -> bool:
 	return other_team != local_player.team
 
 
-func respawn_player(p: CharacterBody3D) -> void:
+func _pick_best_spawn_dict(p: CharacterBody3D) -> Dictionary:
 	var candidates: Array = []
 	var mode := str(NetworkManager.lobby_config.get("mode", "TCT"))
 	if mode == "FFA":
@@ -389,8 +430,35 @@ func respawn_player(p: CharacterBody3D) -> void:
 		if min_d > best_min_dist:
 			best_min_dist = min_d
 			best_sp = sp
+	return best_sp
 
+
+func respawn_player(p: CharacterBody3D) -> void:
+	var best_sp := _pick_best_spawn_dict(p)
 	p.server_respawn_at(best_sp["pos"], float(best_sp["yaw"]))
+
+
+func server_switch_player_character(pid: int, new_char_id: String) -> Dictionary:
+	if not player_nodes.has(pid) or not GameConfig.CHARACTERS.has(new_char_id):
+		return {}
+	var p: CharacterBody3D = player_nodes[pid]
+	if not is_instance_valid(p):
+		return {}
+	var best_sp := _pick_best_spawn_dict(p)
+	p.apply_character_switch_local(new_char_id, best_sp["pos"], float(best_sp["yaw"]))
+	return best_sp
+
+
+func apply_burn_to_player(target_id: int, duration: float, dps: float, attacker_id: int, attacker_team: int) -> void:
+	if target_id == attacker_id or not player_nodes.has(target_id):
+		return
+	var target: CharacterBody3D = player_nodes[target_id]
+	if not is_instance_valid(target) or not target.is_alive:
+		return
+	var mode := str(NetworkManager.lobby_config.get("mode", "TCT"))
+	if mode == "TCT" and target.team == attacker_team:
+		return
+	target.server_apply_burn(duration, dps, attacker_id, attacker_team)
 
 
 func damage_player_by_id_detailed(target_id: int, dmg: float, attacker_id: int, attacker_team: int, weapon_name: String, is_headshot: bool, is_explosion: bool = false, notify_projectile_hit: bool = false) -> Dictionary:
@@ -414,7 +482,8 @@ func damage_player_by_id_detailed(target_id: int, dmg: float, attacker_id: int, 
 		var atk: CharacterBody3D = player_nodes[attacker_id]
 		if is_instance_valid(atk):
 			if atk.ability_active_timer <= 0.0:
-				atk.ability_charge = minf(100.0, atk.ability_charge + float(res["actual_damage"]) * 0.24 + (18.0 if bool(res["killed"]) else 0.0))
+				var bonus := float(res["actual_damage"]) * 0.10 + (8.0 if bool(res["killed"]) else 0.0)
+				atk.server_add_ability_charge(bonus)
 			if notify_projectile_hit and not atk.is_bot:
 				var hit_p: Vector3 = target.global_position + Vector3(0, 1.35, 0)
 				var d_int := maxi(1, int(roundf(float(res["actual_damage"]))))
@@ -553,6 +622,8 @@ func _on_match_ended(info: Dictionary) -> void:
 		return
 	if pause_menu != null:
 		pause_menu.visible = false
+	if char_select_menu != null:
+		char_select_menu.visible = false
 	if scoreboard != null:
 		scoreboard.visible = false
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)

@@ -1,6 +1,6 @@
-# FAMILY WAR (v3)
+# FAMILY WAR (v4)
 
-FPS multiplayer arcade in **Godot 4** che combina il gameplay veloce di **Krunker** (slide-hop, mira rapida, TTK incisivo, hitmarker + damage numbers) con personaggi personalizzati dotati di armi esclusive e abilità speciali stile **Black Ops 3 Specialists**, ambientato su **Nuketown** low-poly.
+FPS multiplayer arcade in **Godot 4** che combina il gameplay veloce di **Krunker** (slide-hop, mira rapida, TTK incisivo, hitmarker + damage numbers, **schermo rosso danno stile Call of Duty**) con personaggi personalizzati dotati di armi esclusive e abilità speciali stile **Black Ops 3 Specialists**, **cambio agente a partita in corso (`M`)**, e mappa **Nuketown** con texture PBR e illuminazione migliorata.
 
 ## Download Windows (.zip con FamilyWar.exe + Cartelle Audio MP3)
 Scarica direttamente l'archivio pronto per Windows dal repository:
@@ -25,16 +25,16 @@ Nel repository (e dentro lo `.zip` accanto a `FamilyWar.exe`) trovi la cartella 
    - Nella Lobby vedrai il tuo **IP Tailscale** (`100.x.x.x:7777`) e il tuo **IP LAN** (`192.168.x.x:7777`) col pulsante **COPIA IP:PORTA**.
    - Configura modalità (**TCT 6v6** o **Deathmatch FFA**), limite kill e Bot.
 3. **PC 2+ (Client)**: avvia `FamilyWar.exe`, inserisci `IP:Porta` (es. `100.64.12.34:7777`) in **UNISCITI A LOBBY** e clicca **ACCEDI ALLA LOBBY**.
-4. Tutti scelgono il proprio agente e squadra, poi l'Host preme **AVVIA PARTITA**.
+4. Tutti scelgono il proprio agente e squadra, poi l'Host preme **AVVIA PARTITA**. Durante il match chiunque può **cambiare personaggio in tempo reale** premendo `M` (o dal menu `ESC`)!
 
 ## Modalità Offline vs Bot
 - Dal menu principale seleziona il tuo agente, scegli **TCT (6 vs 6)** o **Deathmatch FFA**, scegli la difficoltà dei bot (**Recluta / Normale / Veterano**) e clicca **GIOCA OFFLINE CONTRO I BOT**.
 
-## Roster Personaggi (6/6)
+## Roster Personaggi (6/6 — Ricarica Abilità [Q] Bilanciata >2x)
 - **BASO** (`85 HP`, Velocità Alta) — Cecchino Bolt-Action / MP7 Compatta / Pugnale · **Abilità [Q]: Impulso Visivo** (rivela i nemici attraverso i muri **solo per te** per `6s`).
 - **NIMA AL QUARISMI** (`100 HP`, Velocità Agile) — Bazooka (2 colpi) / Revolver / Scimitarra · **Abilità [Q]: Richiamo dello Sha** (tappeto volante con Spazio + lancio scimitarra oneshot con recall `1s` per `7s`).
-- **TWINS TOWERS** (`95 HP`, Velocità Molto Alta) — Vector SMG Rapida / Pistola a Raffica / Bong Arcobaleno · **Abilità [Q]: Doppio / Nube Arcobaleno** (genera 2 cloni esca + speed boost + nube rallentante per `7s`).
-- **DON MICIO** (`115 HP`, Velocità Medio-Alta) — Winchester a Leva / Colt `.45` / Tirapugni · **Abilità [Q]: Calibro .50 / Annihilator** (pistola calibro .50 oneshot perforante per `7s`).
+- **TWINS TOWERS** (`95 HP`, Velocità Molto Alta) — Vector SMG Rapida / Pistola a Raffica / Bong Arcobaleno · **Abilità [Q]: Doppio / Nube Arcobaleno** (genera **2 cloni tattici** che avanzano facendo **slide-hop/bunny-hop** e sparano raffiche esca da **0 danni** + nube rallentante per `7s`).
+- **DON MICIO** (`115 HP`, Velocità Medio-Alta) — **Winchester 1887 Incendiario** (**applica Bruciatura `-5 HP/s` per `3s`**, accreditando la kill a Don Micio se il fuoco uccide il bersaglio!) / Colt `.45` / Tirapugni · **Abilità [Q]: Calibro .50 / Annihilator** (pistola calibro .50 oneshot perforante per `7s`).
 - **EPICALEE** (`95 HP`, Velocità Alta) — Carabina M4A1 / USP-S Silenziata / Taser · **Abilità [Q]: Pelata** (toglie il cappellino e acceca i nemici in vista per `3s`; accompagnato dal suo gattino bianco-nero).
 - **LVI** (`130 HP`, Velocità Medio-Bassa) — AR Beretta M16 Auto / Colt `.45` / Manganello · **Abilità [Q]: Armatura Cinetica Sotto Sopra** (assorbe i colpi al corpo ed esplosioni per `10s`, ribaltando il modello 3D a testa in giù con hitbox headshot in basso).
 
@@ -44,4 +44,5 @@ Nel repository (e dentro lo `.zip` accanto a `FamilyWar.exe`) trovi la cartella 
 - `Shift` / `Ctrl` / `C`: Scivolata **Slide-Hop stile Krunker**
 - `Click Sinistro`: Spara / Corpo a Corpo · `Click Destro`: Mira libera (ADS / Ottica Cecchino)
 - `1` / `2` / `3` o Rotella: Primaria / Secondaria / Corpo a Corpo · `R`: Ricarica · `Q`: Abilità Speciale BO3
-- `TAB`: Tabellone punteggi centrato · `ESC`: Menu Pausa & Opzioni (Sensibilità, FOV, Volume Armi, Volume Musica MP3, Torna al Menu / Esci)
+- `M` (o `B` / pulsante nel menu `ESC`): **Cambia Personaggio a Partita in Corso** (schiera subito il nuovo agente con statistiche e loadout aggiornati)
+- `TAB`: Tabellone punteggi centrato · `ESC`: Menu Pausa & Opzioni (Cambia Personaggio, Sensibilità, FOV, Volume Armi, Volume Musica MP3, Torna al Menu / Esci)

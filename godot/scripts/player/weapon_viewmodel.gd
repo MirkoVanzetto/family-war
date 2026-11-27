@@ -196,11 +196,14 @@ func trigger_fire_kick(amount: float, is_melee: bool) -> void:
 		_recoil_offset = minf(_recoil_offset + amount * 1.45, 0.18)
 		_recoil_pitch = minf(_recoil_pitch + amount * 2.75, 0.34)
 		_recoil_roll = randf_range(-1.0, 1.0) * amount * 0.95
-		_flash_timer = 0.052
+		var is_dragon := (_current_weapon_id == "lever_shotgun")
+		_flash_timer = 0.085 if is_dragon else 0.052
 		if _muzzle_flash != null:
 			_muzzle_flash.visible = true
 			_muzzle_flash.rotation.z = randf() * TAU
-			_muzzle_flash.scale = Vector3.ONE * randf_range(0.88, 1.28)
+			_muzzle_flash.scale = Vector3.ONE * (randf_range(1.45, 1.95) if is_dragon else randf_range(0.88, 1.28))
+			_muzzle_light.light_color = Color(1.0, 0.44, 0.10) if is_dragon else Color(1.0, 0.78, 0.34)
+			_muzzle_light.light_energy = 3.2 if is_dragon else 2.1
 			_muzzle_light.visible = true
 		_spawn_shell_casing()
 

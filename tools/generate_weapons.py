@@ -282,22 +282,30 @@ def make_beretta_m16(bm):
 
 
 def make_lever_shotgun(bm):
-    # Terminator Winchester 1887 Lever-Action Shotgun: 0:Gunmetal, 1:Walnut, 2:DarkSteel, 3:Silver
+    # Terminator Winchester 1887 Incendiary Lever-Action Shotgun:
+    # 0:Gunmetal, 1:Walnut, 2:DarkSteel, 3:Silver, 4:IncendiaryRed, 5:GoldBrass
     # Sawed-off curved walnut pistol-stock
     add_tapered(bm, (0, 0.14, -0.028), (0.044, 0.075), (0.042, 0.058), 0.22, 1, rot=(1.22, 0, 0), bevel=0.006)
     # Rounded steel action receiver + hammer + enlarged Terminator spin-loop lever!
     add_box(bm, (0, -0.04, 0.024), (0.052, 0.18, 0.082), 0, bevel=0.006)
     add_box(bm, (0, 0.05, 0.068), (0.014, 0.025, 0.024), 3, rot=(-0.4, 0, 0))  # hammer
+    # Side-saddle rack holding 4 Dragon's Breath incendiary 12-gauge shells (crimson hull + brass base)!
+    add_box(bm, (0.029, -0.04, 0.026), (0.008, 0.125, 0.046), 2, bevel=0.002)
+    for sy in (-0.085, -0.055, -0.025, 0.005):
+        add_cyl(bm, (0.036, sy, 0.032), 0.0085, 0.0085, 0.044, 8, 4)
+        add_cyl(bm, (0.036, sy, 0.006), 0.0092, 0.0092, 0.014, 8, 5)
     # Large oval lever loop under grip
     add_box(bm, (0, 0.015, -0.042), (0.016, 0.115, 0.012), 3, rot=(0.20, 0, 0), bevel=0.002)
     add_box(bm, (0, 0.015, -0.078), (0.016, 0.115, 0.012), 3, rot=(0.20, 0, 0), bevel=0.002)
     add_box(bm, (0, -0.040, -0.058), (0.016, 0.012, 0.042), 3, bevel=0.002)
     add_box(bm, (0, 0.070, -0.048), (0.016, 0.012, 0.042), 3, bevel=0.002)
-    # Over-under heavy shotgun barrel + mag tube + walnut forend + barrel band
+    # Over-under heavy shotgun barrel + perforated heat-shield + mag tube + walnut forend + barrel band + fiery front sight!
     add_cyl(bm, (0, -0.32, 0.048), 0.019, 0.018, 0.39, 12, 2, rot=(math.pi / 2, 0, 0))
+    add_cyl(bm, (0, -0.25, 0.054), 0.022, 0.022, 0.22, 10, 0, rot=(math.pi / 2, 0, 0))
     add_cyl(bm, (0, -0.30, 0.014), 0.016, 0.016, 0.34, 10, 0, rot=(math.pi / 2, 0, 0))
     add_tapered(bm, (0, -0.25, 0.006), (0.048, 0.046), (0.044, 0.042), 0.20, 1, rot=(math.pi / 2, 0, 0), bevel=0.005)
     add_box(bm, (0, -0.38, 0.031), (0.042, 0.020, 0.068), 3, bevel=0.002)  # silver barrel clamp
+    add_box(bm, (0, -0.495, 0.070), (0.008, 0.016, 0.012), 4)              # glowing incendiary front bead sight
 
 
 def make_bazooka(bm):
@@ -519,7 +527,7 @@ def main():
     build_and_export("rapid_smg.glb", [POLY_BLACK, GUNMETAL, DARK_STEEL, SIGHT_GREEN], make_rapid_smg)
     build_and_export("carbine_m4.glb", [POLY_BLACK, GUNMETAL, DARK_STEEL, TAN_FDE, SIGHT_RED], make_carbine_m4)
     build_and_export("beretta_m16.glb", [DARK_STEEL, POLY_BLACK, GUNMETAL, SIGHT_GREEN], make_beretta_m16)
-    build_and_export("lever_shotgun.glb", [GUNMETAL, WALNUT, DARK_STEEL, SILVER], make_lever_shotgun)
+    build_and_export("lever_shotgun.glb", [GUNMETAL, WALNUT, DARK_STEEL, SILVER, SIGHT_RED, GOLD], make_lever_shotgun)
     build_and_export("bazooka.glb", [OLIVE_DRAB, WALNUT, DARK_STEEL, GOLD], make_bazooka)
     build_and_export("revolver.glb", [SILVER, WALNUT, DARK_STEEL, SIGHT_RED], make_revolver)
     build_and_export("burst_pistol.glb", [GUNMETAL, POLY_BLACK, DARK_STEEL, SIGHT_GREEN], make_burst_pistol)

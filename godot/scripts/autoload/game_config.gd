@@ -37,7 +37,7 @@ const CHARACTERS := {
 		"ability_name": "Impulso Visivo",
 		"ability_desc": "Rivela tutti i nemici attraverso i muri solo per te (6s)",
 		"ability_duration": 6.0,
-		"ability_charge_rate": 4.2,
+		"ability_charge_rate": 1.90,
 		"accent_color": Color(0.55, 0.78, 0.95),
 		"skin_color": Color(0.76, 0.52, 0.38),
 		"sleeve_color": Color(0.52, 0.53, 0.55),
@@ -58,7 +58,7 @@ const CHARACTERS := {
 		"ability_name": "Richiamo dello Sha",
 		"ability_desc": "Vola sul tappeto volante (tieni Spazio) e lancia scimitarre oneshot (Q / Click con Scimitarra, recall 1s) per 7s",
 		"ability_duration": 7.0,
-		"ability_charge_rate": 3.8,
+		"ability_charge_rate": 1.75,
 		"accent_color": Color(0.92, 0.72, 0.25),
 		"skin_color": Color(0.72, 0.48, 0.34),
 		"sleeve_color": Color(0.88, 0.84, 0.75),
@@ -77,9 +77,9 @@ const CHARACTERS := {
 		"melee": "rainbow_bong",
 		"ability_id": "psychosis_cloud",
 		"ability_name": "Doppio / Nube Arcobaleno",
-		"ability_desc": "Crea 2 cloni esca, attiva speed boost e nube arcobaleno rallentante intorno a te (7s)",
+		"ability_desc": "Crea 2 cloni che fanno bunny-hop e sparano (0 danni) + speed boost e nube rallentante (7s)",
 		"ability_duration": 7.0,
-		"ability_charge_rate": 4.2,
+		"ability_charge_rate": 1.90,
 		"accent_color": Color(0.98, 0.84, 0.12),
 		"skin_color": Color(0.76, 0.52, 0.37),
 		"sleeve_color": Color(0.98, 0.82, 0.06),
@@ -88,7 +88,7 @@ const CHARACTERS := {
 	"don_micio": {
 		"id": "don_micio",
 		"name": "DON MICIO",
-		"role": "Duelist / Action Hero",
+		"role": "Duelist / Incendiario",
 		"max_hp": 115,
 		"speed_mult": 1.00,
 		"damage_mult": 1.05,
@@ -98,9 +98,9 @@ const CHARACTERS := {
 		"melee": "brass_knuckles",
 		"ability_id": "annihilator_50",
 		"ability_name": "Calibro .50 / Annihilator",
-		"ability_desc": "Sfodera la super pistola calibro .50 oneshot perforante per 7s",
+		"ability_desc": "Sfodera la super pistola calibro .50 oneshot perforante per 7s (Pompa con Bruciatura -5 HP/s x 3s)",
 		"ability_duration": 7.0,
-		"ability_charge_rate": 3.7,
+		"ability_charge_rate": 1.70,
 		"accent_color": Color(0.95, 0.45, 0.18),
 		"skin_color": Color(0.76, 0.52, 0.38),
 		"sleeve_color": Color(0.16, 0.16, 0.18),
@@ -121,7 +121,7 @@ const CHARACTERS := {
 		"ability_name": "Pelata",
 		"ability_desc": "Toglie il cappello mostrando la pelata riflettente: acceca i nemici in vista per 3s",
 		"ability_duration": 3.0,
-		"ability_charge_rate": 4.3,
+		"ability_charge_rate": 1.95,
 		"accent_color": Color(0.84, 0.98, 0.10),
 		"skin_color": Color(0.76, 0.53, 0.38),
 		"sleeve_color": Color(0.82, 0.98, 0.06),
@@ -142,7 +142,7 @@ const CHARACTERS := {
 		"ability_name": "Armatura Cinetica Sotto Sopra",
 		"ability_desc": "Per 10s assorbe i colpi al corpo ed esplosioni (solo headshot critici), ma si ribalta a testa in giù!",
 		"ability_duration": 10.0,
-		"ability_charge_rate": 3.5,
+		"ability_charge_rate": 1.60,
 		"accent_color": Color(0.45, 0.65, 0.98),
 		"skin_color": Color(0.76, 0.53, 0.39),
 		"sleeve_color": Color(0.15, 0.16, 0.18),
@@ -363,7 +363,7 @@ const WEAPONS := {
 	},
 	"lever_shotgun": {
 		"id": "lever_shotgun",
-		"name": "Winchester 1887 a Leva",
+		"name": "Winchester 1887 Incendiario",
 		"model_path": "res://assets/models/weapons/lever_shotgun.glb",
 		"damage": 19,
 		"head_mult": 1.40,
@@ -383,6 +383,8 @@ const WEAPONS := {
 		"muzzle_z": -0.52,
 		"sfx": "shotgun",
 		"recoil": 0.075,
+		"burn_dps": 5.0,
+		"burn_duration": 3.0,
 	},
 	"heavy_pistol_45": {
 		"id": "heavy_pistol_45",
@@ -512,6 +514,7 @@ const WEAPONS := {
 		"fire_rate": 0.38,
 		"mag_size": 0,
 		"reload_time": 0.0,
+		"reload_time_unused": 0.0,
 		"range": 2.9,
 		"spread": 0.0,
 		"ads_spread": 0.0,
@@ -587,6 +590,8 @@ func _ensure_input_bindings() -> void:
 	_add_key_to_action("slide", KEY_C)
 	_add_key_to_action("pause", KEY_ESCAPE)
 	_add_key_to_action("scoreboard", KEY_TAB)
+	_add_key_to_action("change_character", KEY_M)
+	_add_key_to_action("change_character", KEY_B)
 
 
 func _add_key_to_action(action: String, key: Key) -> void:

@@ -19,6 +19,12 @@ var _hitmarker_ticks: Array[ColorRect] = []
 var _hit_badge_lbl: Label
 var _hitmarker_timer: float = 0.0
 var _damage_popups_layer: Control
+var _blood_vignette: TextureRect
+var _damage_flash_alpha: float = 0.0
+var _damage_is_burn: bool = false
+var _heartbeat_cooldown: float = 0.0
+var _swap_banner_timer: float = 0.0
+var _swap_banner_text: String = ""
 var _flash_overlay: ColorRect
 var _rainbow_overlay: ColorRect
 var _scope_overlay: Control
@@ -102,11 +108,19 @@ func _build_hud() -> void:
 	red_dot.position = Vector2(-2, -2)
 	reticle_holder.add_child(red_dot)
 
-	# 2. Screen Effects Overlays
+	# 2. Screen Effects Overlays (Rainbow Slow + CoD Crimson Blood Damage Vignette!)
 	_rainbow_overlay = ColorRect.new()
 	_rainbow_overlay.color = Color(0.85, 0.25, 0.95, 0.0)
 	add_child(_rainbow_overlay)
 	_rainbow_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_blood_vignette = TextureRect.new()
+	_blood_vignette.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_blood_vignette.stretch_mode = TextureRect.STRETCH_SCALE
+	_blood_vignette.texture = _create_cod_blood_vignette_tex()
+	_blood_vignette.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	add_child(_blood_vignette)
+	_blood_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	# 3. Floating Damage Numbers Layer
 	_damage_popups_layer = Control.new()
@@ -187,10 +201,10 @@ func _build_hud() -> void:
 
 	# Respawn Center Banner
 	_respawn_label = Label.new()
-	_respawn_label.position = Vector2(-240, 56)
-	_respawn_label.custom_minimum_size = Vector2(480, 40)
+	_respawn_label.position = Vector2(-260, 56)
+	_respawn_label.custom_minimum_size = Vector2(520, 44)
 	_respawn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_respawn_label.add_theme_font_size_override("font_size", 26)
+	_respawn_label.add_theme_font_size_override("font_size", 24)
 	_respawn_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.30))
 	_respawn_label.add_theme_constant_override("outline_size", 6)
 	_respawn_label.add_theme_color_override("font_outline_color", Color.BLACK)
@@ -213,10 +227,10 @@ func _build_hud() -> void:
 	main_vb.add_child(top_hb)
 
 	var left_hints := VBoxContainer.new()
-	left_hints.custom_minimum_size = Vector2(300, 0)
+	left_hints.custom_minimum_size = Vector2(320, 0)
 	top_hb.add_child(left_hints)
 	var hint_lbl := Label.new()
-	hint_lbl.text = "[TAB] Classifica   |   [ESC] Opzioni / Esci\n[SHIFT/C] Slide-Hop   |   [Q] Abilità BO3"
+	hint_lbl.text = "[M] Cambia Agente   |   [TAB] Classifica   |   [ESC] Menu\n[SHIFT/C] Slide-Hop   |   [Q] Abilità BO3"
 	hint_lbl.add_theme_font_size_override("font_size", 13)
 	hint_lbl.add_theme_color_override("font_color", Color(0.82, 0.86, 0.92, 0.88))
 	hint_lbl.add_theme_constant_override("outline_size", 4)
@@ -361,9 +375,47 @@ func _build_hud() -> void:
 	_flash_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
+func _create_cod_blood_vignette_tex() -> Texture2D:
+	if DisplayServer.get_name() == "headless":
+		return null
+	var sz := 160
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in range(sz):
+		var ny := (float(y) / float(sz - 1)) * 2.0 - 1.0
+		for x in range(sz):
+			var nx := (float(x) / float(sz - 1)) * 2.0 - 1.0
+			# Elliptical corner-heavy distance (keeps center aiming reticle 100% crystal-clear!)
+			var r := sqrt(nx * nx * 1.04 + ny * ny * 1.08)
+			if r <= 0.44:
+				img.set_pixel(x, y, Color(0.75, 0.02, 0.02, 0.0))
+			else:
+				var ang := atan2(ny, nx)
+				var veins := 0.86 + 0.14 * sin(ang * 7.0 + r * 6.0) * cos(ang * 13.0 - r * 4.0)
+				var edge_t := clampf((r - 0.44) / 0.86, 0.0, 1.0)
+				var alpha := pow(edge_t, 1.55) * 0.92 * veins
+				var dark := lerpf(0.84, 0.42, edge_t)
+				img.set_pixel(x, y, Color(dark, 0.02, 0.02, clampf(alpha, 0.0, 0.96)))
+	return ImageTexture.create_from_image(img)
+
+
 func bind_player(p: CharacterBody3D) -> void:
 	_player = p
 	_player.local_hit_confirmed.connect(_on_hit_confirmed)
+	_player.local_damage_taken.connect(_on_local_damage_taken)
+	_player.local_character_switched.connect(_on_local_character_switched)
+
+
+func _on_local_damage_taken(dmg_amount: float, is_burn: bool) -> void:
+	var boost := clampf(dmg_amount / 42.0, 0.28, 0.78)
+	_damage_flash_alpha = clampf(_damage_flash_alpha + boost, 0.0, 0.95)
+	_damage_is_burn = is_burn
+
+
+func _on_local_character_switched(new_char_id: String) -> void:
+	var cname := str(GameConfig.get_character(new_char_id)["name"])
+	_swap_banner_text = "AGENTE SCHIERATO: %s!" % cname
+	_swap_banner_timer = 2.6
+	_damage_flash_alpha = 0.0
 
 
 func _on_hit_confirmed(dmg_amount: int, world_pos: Vector3, is_hs: bool, killed: bool) -> void:
@@ -451,12 +503,39 @@ func _process(delta: float) -> void:
 		if _hitmarker_timer <= 0.0:
 			_hitmarker_root.visible = false
 
+	if _swap_banner_timer > 0.0:
+		_swap_banner_timer = maxf(0.0, _swap_banner_timer - delta)
+
 	if _player == null or not is_instance_valid(_player):
 		return
 
 	_hp_bar.max_value = _player.max_hp
 	_hp_bar.value = _player.hp
 	_hp_label.text = "%s · %d / %d HP" % [GameConfig.get_character(_player.char_id)["name"], int(ceilf(_player.hp)), int(_player.max_hp)]
+
+	# CoD Crimson Damage Vignette + Low-HP Heartbeat!
+	_damage_flash_alpha = maxf(0.0, _damage_flash_alpha - delta * 1.35)
+	var hp_ratio := clampf(_player.hp / maxf(1.0, _player.max_hp), 0.0, 1.0)
+	var low_hp_alpha := 0.0
+	if _player.is_alive and hp_ratio < 0.68:
+		var wound := clampf((0.68 - hp_ratio) / 0.52, 0.0, 1.0)
+		var pulse := 0.82 + 0.18 * sin(Time.get_ticks_msec() * 0.0085)
+		low_hp_alpha = wound * 0.72 * pulse
+		if hp_ratio < 0.36:
+			_heartbeat_cooldown -= delta
+			if _heartbeat_cooldown <= 0.0:
+				_heartbeat_cooldown = 0.90
+				AudioManager.play_2d("heartbeat", 0.02, -4.5)
+		else:
+			_heartbeat_cooldown = 0.0
+	elif not _player.is_alive:
+		low_hp_alpha = 0.55
+
+	var burn_vignette := 0.28 if (_player.is_alive and _player.burn_timer > 0.0) else 0.0
+	var final_blood_a := clampf(maxf(maxf(_damage_flash_alpha, low_hp_alpha), burn_vignette), 0.0, 0.94)
+	if _blood_vignette != null:
+		var tint := Color(1.0, 0.42, 0.18, final_blood_a) if (_player.burn_timer > 0.0 or (_damage_is_burn and _damage_flash_alpha > 0.1)) else Color(1.0, 1.0, 1.0, final_blood_a)
+		_blood_vignette.modulate = tint
 
 	var wid: String = _player.get_active_weapon_id()
 	var w := GameConfig.get_weapon(wid)
@@ -514,11 +593,15 @@ func _process(delta: float) -> void:
 
 	if not _player.is_alive:
 		_respawn_label.visible = true
-		_respawn_label.text = "ELIMINATO — Respawn tra %.1fs" % maxf(0.0, _player.respawn_timer)
+		_respawn_label.text = "ELIMINATO — Respawn tra %.1fs  |  [M] Cambia Agente" % maxf(0.0, _player.respawn_timer)
 	else:
 		_respawn_label.visible = false
 
 	var notes: Array[String] = []
+	if _swap_banner_timer > 0.0:
+		notes.append(_swap_banner_text)
+	if _player.burn_timer > 0.0:
+		notes.append("IN FIAMME! (-5 HP/s · %.1fs)" % _player.burn_timer)
 	if _player.is_upside_down:
 		notes.append("ARMATURA CINETICA SOTTO SOPRA ATTIVA!")
 	if _player.carpet_active:

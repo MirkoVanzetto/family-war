@@ -15,6 +15,7 @@ var _nametag: Label3D = null
 var _hp_bar_bg: MeshInstance3D = null
 var _hp_bar_fill: MeshInstance3D = null
 var _xray_marker: MeshInstance3D = null
+var _burn_fx: Node3D = null
 
 var _char_id: String = ""
 var _weapon_id: String = ""
@@ -25,6 +26,17 @@ var _force_hide_overhead: bool = false
 
 func setup(char_id: String, display_name: String, team: int, is_local_player: bool) -> void:
 	_char_id = char_id
+	_weapon_id = ""
+	_current_anim = ""
+	_held_weapon_node = null
+	_hand_attach = null
+	_left_hand_attach = null
+	_phone_node = null
+	_carpet_node = null
+	_cat_node = null
+	_cap_node = null
+	_armor_aura = null
+	_burn_fx = null
 	for c in get_children():
 		c.queue_free()
 
@@ -154,6 +166,27 @@ func setup(char_id: String, display_name: String, team: int, is_local_player: bo
 		_xray_marker.visible = false
 		add_child(_xray_marker)
 
+		# 3D Incendiary Burn Flames (Don Micio Winchester DoT)
+		_burn_fx = Node3D.new()
+		_burn_fx.visible = false
+		var fmat := StandardMaterial3D.new()
+		fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fmat.albedo_color = Color(1.0, 0.44, 0.08, 0.78)
+		fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		for fl_pos in [Vector3(-0.18, 0.85, 0.14), Vector3(0.18, 1.05, -0.12), Vector3(0.0, 1.25, 0.16)]:
+			var cone_mi := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.02
+			cm.bottom_radius = 0.16
+			cm.height = 0.52
+			cm.radial_segments = 6
+			cone_mi.mesh = cm
+			cone_mi.position = fl_pos
+			cone_mi.material_override = fmat
+			_burn_fx.add_child(cone_mi)
+		add_child(_burn_fx)
+
 
 func update_team_label(team: int) -> void:
 	if _nametag == null:
@@ -223,7 +256,7 @@ func set_equipped_weapon(weapon_id: String, is_local_player: bool) -> void:
 	_hand_attach.add_child(_held_weapon_node)
 
 
-func update_visual_state(delta: float, anim_state: String, upside_down: bool, carpet_on: bool, cap_off: bool, xray_revealed: bool) -> void:
+func update_visual_state(delta: float, anim_state: String, upside_down: bool, carpet_on: bool, cap_off: bool, xray_revealed: bool, burning: bool = false) -> void:
 	if _anim_player != null and _current_anim != anim_state:
 		if _anim_player.has_animation(anim_state):
 			_anim_player.play(anim_state, 0.12)
@@ -249,6 +282,13 @@ func update_visual_state(delta: float, anim_state: String, upside_down: bool, ca
 
 	if _xray_marker != null:
 		_xray_marker.visible = xray_revealed
+
+	if _burn_fx != null:
+		_burn_fx.visible = burning
+		if burning:
+			var t := Time.get_ticks_msec() * 0.018
+			_burn_fx.rotation.y = t * 0.35
+			_burn_fx.scale = Vector3(1.0 + sin(t * 1.7) * 0.14, 1.0 + cos(t * 2.3) * 0.22, 1.0 + sin(t * 1.9) * 0.14)
 
 
 func _find_skeleton(node: Node) -> Skeleton3D:

@@ -114,6 +114,13 @@ func _ready() -> void:
 	controls_lbl.add_theme_color_override("font_color", Color(0.72, 0.80, 0.90))
 	vb.add_child(controls_lbl)
 
+	var char_btn := Button.new()
+	char_btn.text = "CAMBIA PERSONAGGIO IN PARTITA (TASTO M)"
+	char_btn.custom_minimum_size = Vector2(0, 42)
+	char_btn.modulate = Color(0.55, 0.96, 1.0)
+	char_btn.pressed.connect(_on_open_character_select)
+	vb.add_child(char_btn)
+
 	var resume_btn := Button.new()
 	resume_btn.text = "RIPRENDI PARTITA (ESC)"
 	resume_btn.custom_minimum_size = Vector2(0, 40)
@@ -178,6 +185,13 @@ func _on_mus_changed(v: float) -> void:
 	GameConfig.music_volume = v
 	GameConfig.save_settings()
 	_update_labels()
+
+
+func _on_open_character_select() -> void:
+	visible = false
+	var world := get_tree().current_scene
+	if world != null and world.has_method("open_character_selector"):
+		world.open_character_selector()
 
 
 func _on_resume() -> void:

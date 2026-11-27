@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """
-Full-scale Stylish 1950s Low-Poly Nuketown generator for FAMILY WAR (v3).
-- Arena footprint: 124m x 84m inside perimeter fence (+ desert mesas, boulders & saguaro cacti).
-- 100% ZERO-CLIP solid watertight wedge colliders + partition walls & upstairs banisters on all house stairs & vehicle ramps.
-- Rich 1950s architectural & prop styling (window frames & shutters, checkered kitchen tiles, glowing interior ceiling lamps,
-  retro TV, mailboxes, fire hydrants, flowerbeds, fallout shelter hatches, patio umbrellas, detailed bus/truck/cars & Nuketown sign).
+Full-scale Stylish Textured 1950s Low-Poly Nuketown generator for FAMILY WAR (v4).
+- Preserves 100% of Nuketown v3 composition, spawns, sightlines, and zero-clip solid stair colliders.
+- Adds embedded 512x512 procedural PBR Albedo + Normal maps (asphalt tarmac, painted wood clapboard siding,
+  running-bond brickwork, architectural roof shingles, brushed concrete sidewalks, oak plank floors, grass, desert sand,
+  and stenciled timber crates) with automatic world-space box UV projection + Nuketown concept-art visual details.
 
 Run via: blender --background --python tools/generate_nuketown.py
 """
 import math
 import os
+import numpy as np
 import bpy
 import bmesh
 from mathutils import Euler, Matrix
 
 OUT_PATH = "/home/antigravity/MirkoVanzetto/family-war/godot/assets/models/maps/nuketown.glb"
+TMP_TEX_DIR = "/tmp/fw_nuketown_tex"
 os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
+os.makedirs(TMP_TEX_DIR, exist_ok=True)
 
 
 def _srgb_ch(c: float) -> float:
@@ -30,6 +33,187 @@ def reset_scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
+def _pack_rgba_image(name: str, rgba_u8: np.ndarray, non_color: bool = False):
+    h, w, _ = rgba_u8.shape
+    img = bpy.data.images.new(name=name, width=w, height=h, alpha=True)
+    # Flip Y so row 0 is bottom in OpenGL/Blender image space
+    rgba_f = np.flipud(rgba_u8).astype(np.float32) / 255.0
+    img.pixels.foreach_set(rgba_f.ravel())
+    png_path = os.path.join(TMP_TEX_DIR, f"{name}.png")
+    img.filepath_raw = png_path
+    img.file_format = 'PNG'
+    img.save()
+    img.pack()
+    if non_color:
+        img.colorspace_settings.name = 'Non-Color'
+    return img
+
+
+def _height_to_normal_u8(height_map: np.ndarray, strength: float = 2.5) -> np.ndarray:
+    """Converts a tileable [H, W] float heightmap (0..1) into an tangent-space RGB normal map."""
+    dx = (np.roll(height_map, -1, axis=1) - np.roll(height_map, 1, axis=1)) * strength
+    dy = (np.roll(height_map, -1, axis=0) - np.roll(height_map, 1, axis=0)) * strength
+    nx = -dx
+    ny = -dy
+    nz = np.ones_like(height_map)
+    inv_len = 1.0 / np.maximum(1e-6, np.sqrt(nx * nx + ny * ny + nz * nz))
+    rgb = np.stack([(nx * inv_len * 0.5 + 0.5), (ny * inv_len * 0.5 + 0.5), (nz * inv_len * 0.5 + 0.5), np.ones_like(nz)], axis=-1)
+    return np.clip(rgb * 255.0, 0, 255).astype(np.uint8)
+
+
+def _tileable_noise(size: int, freq: int, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    grid = rng.random((freq, freq), dtype=np.float32)
+    y = np.linspace(0, freq, size, endpoint=False)
+    x = np.linspace(0, freq, size, endpoint=False)
+    yi = np.floor(y).astype(np.int32)
+    xi = np.floor(x).astype(np.int32)
+    yf = (y - yi)[:, None]
+    xf = (x - xi)[None, :]
+    yf = yf * yf * (3.0 - 2.0 * yf)
+    xf = xf * xf * (3.0 - 2.0 * xf)
+    y0 = yi[:, None] % freq
+    y1 = (yi[:, None] + 1) % freq
+    x0 = xi[None, :] % freq
+    x1 = (xi[None, :] + 1) % freq
+    c00 = grid[y0, x0]
+    c10 = grid[y0, x1]
+    c01 = grid[y1, x0]
+    c11 = grid[y1, x1]
+    return (c00 * (1 - xf) + c10 * xf) * (1 - yf) + (c01 * (1 - xf) + c11 * xf) * yf
+
+
+def _fbm(size: int, base_freq: int, seed: int) -> np.ndarray:
+    n1 = _tileable_noise(size, base_freq, seed)
+    n2 = _tileable_noise(size, base_freq * 2, seed + 17) * 0.5
+    n3 = _tileable_noise(size, base_freq * 4, seed + 31) * 0.25
+    return (n1 + n2 + n3) / 1.75
+
+
+def make_pbr_tex_mat(name: str, albedo_u8: np.ndarray, height_f: np.ndarray = None, roughness: float = 0.80, metallic: float = 0.0, normal_strength: float = 0.55, alpha_clip: bool = False):
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    bsdf = nodes.get("Principled BSDF")
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+
+    tex_node = nodes.new("ShaderNodeTexImage")
+    tex_node.image = _pack_rgba_image(name + "_Albedo", albedo_u8, non_color=False)
+    links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
+    if alpha_clip:
+        mat.blend_method = 'CLIP'
+        mat.alpha_threshold = 0.45
+        links.new(tex_node.outputs["Alpha"], bsdf.inputs["Alpha"])
+
+    if height_f is not None:
+        norm_u8 = _height_to_normal_u8(height_f, strength=2.6)
+        ntex = nodes.new("ShaderNodeTexImage")
+        ntex.image = _pack_rgba_image(name + "_Normal", norm_u8, non_color=True)
+        nmap = nodes.new("ShaderNodeNormalMap")
+        nmap.inputs["Strength"].default_value = normal_strength
+        links.new(ntex.outputs["Color"], nmap.inputs["Color"])
+        links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+    return mat
+
+
+def build_nuketown_pbr_textures():
+    S = 256
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32) / S
+
+    # 1. Asphalt Tarmac (fine aggregate speckle + subtle wear + micro cracks)
+    g1 = _fbm(S, 16, 101)
+    g2 = _tileable_noise(S, 64, 102)
+    asph_v = 0.19 + g1 * 0.07 + (g2 - 0.5) * 0.06
+    asph_rgb = np.stack([asph_v, asph_v * 1.01, asph_v * 1.04, np.ones_like(asph_v)], axis=-1)
+    asph_u8 = np.clip(asph_rgb * 255, 0, 255).astype(np.uint8)
+    asph_h = g1 * 0.4 + g2 * 0.6
+
+    # 2. Horizontal Clapboard Wood Siding (Green House & Yellow House)
+    def make_siding(base_rgb, seed):
+        planks = 8.0
+        pf = (yy * planks) % 1.0
+        grain = _tileable_noise(S, 32, seed) * 0.05 + _fbm(S, 8, seed + 5) * 0.04
+        seam = np.where(pf < 0.09, 0.76, 1.0) * (0.93 + 0.10 * pf)
+        shade = seam + grain - 0.03
+        rgba = np.stack([base_rgb[0] * shade, base_rgb[1] * shade, base_rgb[2] * shade, np.ones_like(shade)], axis=-1)
+        h = pf * 0.75 + grain * 1.2
+        return np.clip(rgba * 255, 0, 255).astype(np.uint8), h
+
+    green_u8, green_h = make_siding((0.35, 0.57, 0.42), 201)
+    yellow_u8, yellow_h = make_siding((0.91, 0.76, 0.31), 202)
+
+    # 3. Running-Bond Red/Terracotta Brickwork (Garages & Chimneys)
+    rows = 10.0
+    cols = 5.0
+    ry = yy * rows
+    row_idx = np.floor(ry).astype(np.int32)
+    fy = ry % 1.0
+    fx = (xx * cols + (row_idx % 2) * 0.5) % 1.0
+    mortar = (fy < 0.11) | (fx < 0.065)
+    b_noise = _fbm(S, 12, 301)
+    brick_var = ((row_idx * 37 + np.floor(xx * cols + (row_idx % 2) * 0.5).astype(np.int32) * 19) % 11) / 11.0
+    br_r = np.where(mortar, 0.76, 0.56 + brick_var * 0.14 + (b_noise - 0.5) * 0.08)
+    br_g = np.where(mortar, 0.73, 0.25 + brick_var * 0.08 + (b_noise - 0.5) * 0.05)
+    br_b = np.where(mortar, 0.69, 0.17 + brick_var * 0.05 + (b_noise - 0.5) * 0.04)
+    brick_u8 = np.clip(np.stack([br_r, br_g, br_b, np.ones_like(br_r)], axis=-1) * 255, 0, 255).astype(np.uint8)
+    brick_h = np.where(mortar, 0.15, 0.82 + b_noise * 0.18)
+
+    # 4. Architectural Slate Roof Shingles
+    s_rows = 12.0
+    s_cols = 8.0
+    sry = yy * s_rows
+    s_ridx = np.floor(sry).astype(np.int32)
+    sfy = sry % 1.0
+    sfx = (xx * s_cols + (s_ridx % 2) * 0.5) % 1.0
+    s_gap = (sfy < 0.09) | (sfx < 0.04)
+    s_n = _fbm(S, 16, 401)
+    sv = np.where(s_gap, 0.16, 0.24 + 0.06 * sfy + (s_n - 0.5) * 0.06)
+    roof_u8 = np.clip(np.stack([sv * 0.96, sv, sv * 1.08, np.ones_like(sv)], axis=-1) * 255, 0, 255).astype(np.uint8)
+    roof_h = np.where(s_gap, 0.2, 0.5 + 0.5 * sfy)
+
+    # 5. Concrete Sidewalk Slabs (with joint grooves & brushed grain)
+    c_n = _fbm(S, 14, 501)
+    c_joint = (xx < 0.025) | (yy < 0.025)
+    cv = np.where(c_joint, 0.60, 0.77 + (c_n - 0.5) * 0.08)
+    side_u8 = np.clip(np.stack([cv, cv * 0.98, cv * 0.94, np.ones_like(cv)], axis=-1) * 255, 0, 255).astype(np.uint8)
+    side_h = np.where(c_joint, 0.2, 0.8 + c_n * 0.2)
+
+    # 6. Lush Suburban Grass Lawn & Rippled Desert Sand
+    gr_n = _fbm(S, 18, 601)
+    gr_b = _tileable_noise(S, 48, 602)
+    gg = 0.46 + gr_n * 0.14 + (gr_b - 0.5) * 0.08
+    grass_u8 = np.clip(np.stack([gg * 0.64, gg, gg * 0.40, np.ones_like(gg)], axis=-1) * 255, 0, 255).astype(np.uint8)
+    grass_h = gr_b * 0.7 + gr_n * 0.3
+
+    sd_n = _fbm(S, 12, 701)
+    ripples = 0.5 + 0.5 * np.sin((yy * 10.0 + sd_n * 1.6) * 2.0 * math.pi)
+    sv_s = 0.76 + (sd_n - 0.5) * 0.10 + (ripples - 0.5) * 0.04
+    sand_u8 = np.clip(np.stack([sv_s * 1.04, sv_s * 0.85, sv_s * 0.61, np.ones_like(sv_s)], axis=-1) * 255, 0, 255).astype(np.uint8)
+    sand_h = ripples * 0.55 + sd_n * 0.45
+
+    # 7. Interior Oak Plank Wood Floor & Shipping Crate Planks
+    wp_f = (yy * 10.0) % 1.0
+    wp_n = _fbm(S, 16, 801)
+    wp_seam = (wp_f < 0.06) | (((xx * 3.0 + np.floor(yy * 10.0) * 0.37) % 1.0) < 0.025)
+    wv = np.where(wp_seam, 0.38, 0.57 + (wp_n - 0.5) * 0.12)
+    wood_u8 = np.clip(np.stack([wv * 1.05, wv * 0.73, wv * 0.44, np.ones_like(wv)], axis=-1) * 255, 0, 255).astype(np.uint8)
+    wood_h = np.where(wp_seam, 0.25, 0.80 + wp_n * 0.20)
+
+    return {
+        "asphalt": (asph_u8, asph_h),
+        "green_siding": (green_u8, green_h),
+        "yellow_siding": (yellow_u8, yellow_h),
+        "brick": (brick_u8, brick_h),
+        "roof": (roof_u8, roof_h),
+        "sidewalk": (side_u8, side_h),
+        "grass": (grass_u8, grass_h),
+        "sand": (sand_u8, sand_h),
+        "wood": (wood_u8, wood_h),
+    }
+
+
 def make_mat(name: str, rgba: tuple, roughness: float = 0.82, metallic: float = 0.0, emission: tuple = None, emission_strength: float = 2.4):
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
@@ -41,6 +225,22 @@ def make_mat(name: str, rgba: tuple, roughness: float = 0.82, metallic: float = 
         bsdf.inputs["Emission Color"].default_value = srgb(emission)
         bsdf.inputs["Emission Strength"].default_value = emission_strength
     return mat
+
+
+def apply_world_box_uvs(bm, uv_scale: float = 0.38):
+    """Assigns clean world-space triplanar box UVs so horizontal siding, bricks, shingles, and roads tile seamlessly."""
+    uv_layer = bm.loops.layers.uv.verify()
+    for f in bm.faces:
+        n = f.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for loop in f.loops:
+            co = loop.vert.co
+            if az >= ax and az >= ay:
+                loop[uv_layer].uv = (co.x * uv_scale, co.y * uv_scale)
+            elif ax >= ay:
+                loop[uv_layer].uv = (co.y * uv_scale, co.z * uv_scale)
+            else:
+                loop[uv_layer].uv = (co.x * uv_scale, co.z * uv_scale)
 
 
 def add_box(bm, center, size, mat_idx=0, rot_euler=(0.0, 0.0, 0.0)):
@@ -70,11 +270,6 @@ def add_cyl(bm, center, r1, r2, depth, segs=10, mat_idx=0, rot_euler=(0.0, 0.0, 
 
 
 def add_solid_ramp_x(bm, x_foot: float, x_top: float, y0: float, y1: float, z_base: float, z_foot: float, z_top: float, mat_idx: int = 0):
-    """
-    Creates a 100% solid, closed watertight prism ramp rising along X from (x_foot, z_foot) to (x_top, z_top)
-    with solid foundation down to z_base. Impossible to clip underneath or inside!
-    """
-    # 4 profile points in (X, Z) extruded from y0 to y1
     pts_xz = [
         (x_foot, z_base),
         (x_top, z_base),
@@ -96,7 +291,6 @@ def add_solid_ramp_x(bm, x_foot: float, x_top: float, y0: float, y1: float, z_ba
 
 
 def add_solid_ramp_y(bm, x0: float, x1: float, y_foot: float, y_top: float, z_base: float, z_foot: float, z_top: float, mat_idx: int = 0):
-    """Solid closed prism ramp rising along Y from (y_foot, z_foot) to (y_top, z_top)."""
     pts_yz = [
         (y_foot, z_base),
         (y_top, z_base),
@@ -117,7 +311,7 @@ def add_solid_ramp_y(bm, x0: float, x1: float, y_foot: float, y_top: float, z_ba
         f.smooth = False
 
 
-def create_mesh_obj(name: str, mats: list, build_fn):
+def create_mesh_obj(name: str, mats: list, build_fn, uv_scale: float = 0.38):
     mesh = bpy.data.meshes.new(name + "_Mesh")
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
@@ -126,6 +320,7 @@ def create_mesh_obj(name: str, mats: list, build_fn):
     bm = bmesh.new()
     build_fn(bm)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    apply_world_box_uvs(bm, uv_scale=uv_scale)
     bm.to_mesh(mesh)
     bm.free()
     return obj
@@ -153,7 +348,6 @@ def add_wall_with_opening(bm, p0, p1, z_bot, z_top, thick, open_t0, open_t1, ope
     seg(open_t0, open_t1, z_bot, open_zb)
     seg(open_t0, open_t1, open_zt, z_top)
     if trim_mat is not None:
-        # Crisp white window/door sill, header, and side jambs!
         if open_zb > z_bot + 0.2:
             seg(max(0.0, open_t0 - 0.015), min(1.0, open_t1 + 0.015), open_zb - 0.14, open_zb, trim_mat, 0.08)
         seg(max(0.0, open_t0 - 0.015), min(1.0, open_t1 + 0.015), open_zt, min(z_top, open_zt + 0.15), trim_mat, 0.08)
@@ -167,10 +361,28 @@ def add_wall_with_opening(bm, p0, p1, z_bot, z_top, thick, open_t0, open_t1, ope
 
 
 def add_crate(bm, x, y, z, size=1.6, yaw=0.0, mat_wood=0, mat_trim=1):
+    """Concept-art wooden shipping crate with corner framing & diagonal cross-braces on all 4 vertical faces!"""
+    c, s = math.cos(yaw), math.sin(yaw)
+    cz = z + size * 0.5
     r = (0, 0, yaw)
-    add_box(bm, (x, y, z + size * 0.5), (size, size, size), mat_wood, r)
-    add_box(bm, (x, y, z + size * 0.5), (size + 0.05, size * 0.16, size * 0.94), mat_trim, r)
-    add_box(bm, (x, y, z + size * 0.5), (size * 0.16, size + 0.05, size * 0.94), mat_trim, r)
+    add_box(bm, (x, y, cz), (size * 0.94, size * 0.94, size * 0.94), mat_wood, r)
+    # Top & bottom frame rims + 4 corner posts
+    for fz in (z + size * 0.06, z + size * 0.94):
+        add_box(bm, (x, y, fz), (size, size, size * 0.12), mat_trim, r)
+    for sx_i in (-0.44, 0.44):
+        for sy_i in (-0.44, 0.44):
+            px = x + (sx_i * size) * c - (sy_i * size) * s
+            py = y + (sx_i * size) * s + (sy_i * size) * c
+            add_box(bm, (px, py, cz), (size * 0.12, size * 0.12, size), mat_trim, r)
+    # Diagonal cross-braces on the 4 side faces!
+    diag_len = size * 1.12
+    for side_s in (-0.46, 0.46):
+        px = x - (side_s * size) * s
+        py = y + (side_s * size) * c
+        add_box(bm, (px, py, cz), (diag_len, size * 0.05, size * 0.10), mat_trim, rot_euler=(0, 0.785, yaw))
+        qx = x + (side_s * size) * c
+        qy = y + (side_s * size) * s
+        add_box(bm, (qx, qy, cz), (size * 0.05, diag_len, size * 0.10), mat_trim, rot_euler=(0.785, 0, yaw))
 
 
 def add_blocky_tree(bm, x, y, z=0.0, scale=1.0, mat_trunk=0, mat_leaf=1):
@@ -229,47 +441,48 @@ def add_retro_car(bm, x, y, yaw, body_mat, roof_mat, metal_mat, tire_mat, glass_
 
 def main():
     reset_scene()
+    tex = build_nuketown_pbr_textures()
 
-    # Vibrant Mid-Century 1950s Palette
-    M_SAND = make_mat("Sand", (0.81, 0.66, 0.47, 1.0), 0.94)
-    M_DUNE = make_mat("Dune", (0.74, 0.58, 0.40, 1.0), 0.96)
-    M_ASPHALT = make_mat("Asphalt", (0.22, 0.22, 0.23, 1.0), 0.90)
-    M_STRIPE = make_mat("RoadStripe", (0.95, 0.79, 0.15, 1.0), 0.68)
-    M_SIDEWALK = make_mat("Sidewalk", (0.78, 0.76, 0.73, 1.0), 0.86)
-    M_CURB = make_mat("CurbWhite", (0.88, 0.87, 0.84, 1.0), 0.80)
-    M_GRASS = make_mat("Grass", (0.35, 0.52, 0.22, 1.0), 0.88)
-    M_HEDGE = make_mat("Hedge", (0.22, 0.40, 0.15, 1.0), 0.86)
-    M_PICKET = make_mat("WhiteFence", (0.93, 0.92, 0.90, 1.0), 0.72)
+    # Vibrant Mid-Century 1950s Palette + Embedded PBR Albedo & Normal Maps!
+    M_SAND = make_pbr_tex_mat("Sand", tex["sand"][0], tex["sand"][1], roughness=0.94, normal_strength=0.45)
+    M_DUNE = make_mat("Dune", (0.74, 0.58, 0.40, 1.0), 0.95)
+    M_ASPHALT = make_pbr_tex_mat("Asphalt", tex["asphalt"][0], tex["asphalt"][1], roughness=0.88, normal_strength=0.55)
+    M_STRIPE = make_mat("RoadStripe", (0.96, 0.80, 0.14, 1.0), 0.62)
+    M_SIDEWALK = make_pbr_tex_mat("Sidewalk", tex["sidewalk"][0], tex["sidewalk"][1], roughness=0.84, normal_strength=0.45)
+    M_CURB = make_mat("CurbWhite", (0.91, 0.90, 0.87, 1.0), 0.76)
+    M_GRASS = make_pbr_tex_mat("Grass", tex["grass"][0], tex["grass"][1], roughness=0.88, normal_strength=0.48)
+    M_HEDGE = make_mat("Hedge", (0.22, 0.41, 0.15, 1.0), 0.84)
+    M_PICKET = make_mat("WhiteFence", (0.94, 0.93, 0.91, 1.0), 0.68)
 
-    M_GREEN_WALL = make_mat("GreenHouseWall", (0.36, 0.58, 0.43, 1.0), 0.78)
-    M_GREEN_SHUTTER = make_mat("GreenShutter", (0.18, 0.34, 0.24, 1.0), 0.74)
-    M_YELLOW_WALL = make_mat("YellowHouseWall", (0.90, 0.75, 0.30, 1.0), 0.78)
-    M_YELLOW_SHUTTER = make_mat("TerraShutter", (0.58, 0.24, 0.17, 1.0), 0.74)
-    M_CONCRETE = make_mat("ConcreteTrim", (0.90, 0.90, 0.88, 1.0), 0.74)
-    M_ROOF_DARK = make_mat("RoofDark", (0.26, 0.28, 0.31, 1.0), 0.82)
-    M_BRICK = make_mat("Brick", (0.62, 0.30, 0.20, 1.0), 0.86)
-    M_FLOOR_WOOD = make_mat("FloorWood", (0.59, 0.41, 0.25, 1.0), 0.74)
-    M_FURNITURE = make_mat("FurnitureTeal", (0.22, 0.52, 0.55, 1.0), 0.70)
-    M_LAMP_WARM = make_mat("WarmLamp", (1.0, 0.93, 0.74, 1.0), 0.25, 0.0, emission=(1.0, 0.90, 0.65, 1.0), emission_strength=3.5)
-    M_TV_GLOW = make_mat("TvGlow", (0.35, 0.85, 0.98, 1.0), 0.18, 0.0, emission=(0.35, 0.85, 0.98, 1.0), emission_strength=2.6)
+    M_GREEN_WALL = make_pbr_tex_mat("GreenHouseWall", tex["green_siding"][0], tex["green_siding"][1], roughness=0.76, normal_strength=0.65)
+    M_GREEN_SHUTTER = make_mat("GreenShutter", (0.18, 0.34, 0.24, 1.0), 0.72)
+    M_YELLOW_WALL = make_pbr_tex_mat("YellowHouseWall", tex["yellow_siding"][0], tex["yellow_siding"][1], roughness=0.76, normal_strength=0.65)
+    M_YELLOW_SHUTTER = make_mat("TerraShutter", (0.58, 0.24, 0.17, 1.0), 0.72)
+    M_CONCRETE = make_mat("ConcreteTrim", (0.92, 0.91, 0.89, 1.0), 0.72)
+    M_ROOF_DARK = make_pbr_tex_mat("RoofDark", tex["roof"][0], tex["roof"][1], roughness=0.80, normal_strength=0.68)
+    M_BRICK = make_pbr_tex_mat("Brick", tex["brick"][0], tex["brick"][1], roughness=0.84, normal_strength=0.75)
+    M_FLOOR_WOOD = make_pbr_tex_mat("FloorWood", tex["wood"][0], tex["wood"][1], roughness=0.68, normal_strength=0.48)
+    M_FURNITURE = make_mat("FurnitureTeal", (0.22, 0.54, 0.57, 1.0), 0.68)
+    M_LAMP_WARM = make_mat("WarmLamp", (1.0, 0.93, 0.74, 1.0), 0.25, 0.0, emission=(1.0, 0.90, 0.65, 1.0), emission_strength=3.6)
+    M_TV_GLOW = make_mat("TvGlow", (0.35, 0.85, 0.98, 1.0), 0.18, 0.0, emission=(0.35, 0.85, 0.98, 1.0), emission_strength=2.8)
 
-    M_BUS_YELLOW = make_mat("BusYellow", (0.95, 0.70, 0.11, 1.0), 0.48)
-    M_TRUCK_WHITE = make_mat("TruckWhite", (0.92, 0.91, 0.89, 1.0), 0.56)
-    M_CAR_TEAL = make_mat("CarTeal", (0.18, 0.62, 0.65, 1.0), 0.32, 0.22)
-    M_CAR_RED = make_mat("CarRed", (0.82, 0.19, 0.17, 1.0), 0.32, 0.22)
-    M_GLASS_DARK = make_mat("GlassDark", (0.14, 0.19, 0.25, 1.0), 0.18, 0.35)
-    M_METAL_GREY = make_mat("MetalGrey", (0.52, 0.55, 0.58, 1.0), 0.38, 0.62)
+    M_BUS_YELLOW = make_mat("BusYellow", (0.96, 0.71, 0.11, 1.0), 0.44, 0.08)
+    M_TRUCK_WHITE = make_mat("TruckWhite", (0.93, 0.92, 0.90, 1.0), 0.52, 0.06)
+    M_CAR_TEAL = make_mat("CarTeal", (0.18, 0.63, 0.66, 1.0), 0.28, 0.28)
+    M_CAR_RED = make_mat("CarRed", (0.84, 0.19, 0.17, 1.0), 0.28, 0.28)
+    M_GLASS_DARK = make_mat("GlassDark", (0.13, 0.19, 0.26, 1.0), 0.14, 0.42)
+    M_METAL_GREY = make_mat("MetalGrey", (0.54, 0.57, 0.60, 1.0), 0.36, 0.66)
     M_TIRE_BLACK = make_mat("TireBlack", (0.11, 0.11, 0.12, 1.0), 0.85)
-    M_TAIL_RED = make_mat("TailRed", (0.92, 0.14, 0.12, 1.0), 0.30, 0.0, emission=(0.92, 0.14, 0.12, 1.0), emission_strength=1.6)
+    M_TAIL_RED = make_mat("TailRed", (0.92, 0.14, 0.12, 1.0), 0.30, 0.0, emission=(0.92, 0.14, 0.12, 1.0), emission_strength=1.8)
 
-    M_SIGN_RED = make_mat("SignRed", (0.70, 0.20, 0.15, 1.0), 0.68)
-    M_SIGN_GLOW = make_mat("SignGlow", (0.98, 0.76, 0.18, 1.0), 0.30, 0.0, emission=(0.98, 0.76, 0.18, 1.0), emission_strength=3.0)
-    M_WOOD_CRATE = make_mat("WoodCrate", (0.57, 0.39, 0.22, 1.0), 0.82)
-    M_WOOD_DARK = make_mat("WoodDark", (0.36, 0.23, 0.13, 1.0), 0.86)
+    M_SIGN_RED = make_mat("SignRed", (0.72, 0.20, 0.15, 1.0), 0.64)
+    M_SIGN_GLOW = make_mat("SignGlow", (0.98, 0.78, 0.18, 1.0), 0.28, 0.0, emission=(0.98, 0.78, 0.18, 1.0), emission_strength=3.2)
+    M_WOOD_CRATE = make_pbr_tex_mat("WoodCrate", tex["wood"][0], tex["wood"][1], roughness=0.80, normal_strength=0.55)
+    M_WOOD_DARK = make_mat("WoodDark", (0.35, 0.22, 0.12, 1.0), 0.84)
     M_TRUNK = make_mat("Trunk", (0.35, 0.22, 0.13, 1.0), 0.90)
-    M_MANNEQUIN = make_mat("MannequinWood", (0.80, 0.63, 0.45, 1.0), 0.76)
-    M_FLOWER_RED = make_mat("FlowerRed", (0.92, 0.22, 0.28, 1.0), 0.75)
-    M_CACTUS = make_mat("CactusGreen", (0.25, 0.48, 0.22, 1.0), 0.85)
+    M_MANNEQUIN = make_mat("MannequinWood", (0.81, 0.64, 0.46, 1.0), 0.74)
+    M_FLOWER_RED = make_mat("FlowerRed", (0.92, 0.22, 0.28, 1.0), 0.74)
+    M_CACTUS = make_mat("CactusGreen", (0.25, 0.48, 0.22, 1.0), 0.84)
 
     # ==========================================================================
     # 1. TERRAIN, WIDE STREET, CURBS, SIDEWALKS, LAWNS & DESERT MESAS
@@ -278,17 +491,14 @@ def main():
         # 0:Sand, 1:Dune, 2:Asphalt, 3:Sidewalk, 4:Grass, 5:CurbWhite
         add_box(bm, (0, 0, -0.5), (380, 380, 1.0), 0)
         add_box(bm, (0, 0, 0.04), (28.0, 84.0, 0.08), 2)
-        # Raised sidewalks + crisp painted curb strips
         for sx, curb_x in [(-16.5, -14.1), (16.5, 14.1)]:
             add_box(bm, (sx, 0, 0.10), (5.0, 84.0, 0.20), 3)
             add_box(bm, (curb_x, 0, 0.11), (0.32, 84.0, 0.21), 5)
-        # Front walkway paths from sidewalk to front porches & driveways to garages!
         for s in (-1.0, 1.0):
             add_box(bm, (s * 19.5, 0.0, 0.09), (4.5, 4.2, 0.14), 3)
             add_box(bm, (s * 22.0, 17.25, 0.08), (11.0, 7.6, 0.12), 2)
         add_box(bm, (-40.0, 0, 0.06), (42.0, 56.0, 0.12), 4)
         add_box(bm, (40.0, 0, 0.06), (42.0, 56.0, 0.12), 4)
-        # Layered desert mesas & sandstone buttes on the horizon
         for dx, dy, sx, sy, sz, rot in [
             (-135, -110, 120, 80, 10.5, 0.25), (135, -115, 125, 85, 12.0, -0.2),
             (-140, 110, 115, 80, 9.5, -0.25), (140, 115, 120, 80, 10.5, 0.2),
@@ -297,12 +507,14 @@ def main():
         ]:
             add_box(bm, (dx, dy, sz * 0.34), (sx, sy, sz), 1, rot_euler=(0.06, -0.04, rot))
 
-    create_mesh_obj("Nuketown_Terrain-col", [M_SAND, M_DUNE, M_ASPHALT, M_SIDEWALK, M_GRASS, M_CURB], build_terrain)
+    create_mesh_obj("Nuketown_Terrain-col", [M_SAND, M_DUNE, M_ASPHALT, M_SIDEWALK, M_GRASS, M_CURB], build_terrain, uv_scale=0.35)
 
     def build_stripes(bm):
         for y in range(-38, 40, 6):
             add_box(bm, (0, y, 0.088), (0.48, 3.2, 0.015), 0)
-        # Crosswalk stripes at north & south ends
+        # Crisp white solid outer road edge lines (matching Nuketown concept art!)
+        for ex in (-13.2, 13.2):
+            add_box(bm, (ex, 0.0, 0.088), (0.28, 68.0, 0.015), 1)
         for cy in (-35.0, 35.0):
             for cx in range(-11, 12, 3):
                 add_box(bm, (cx, cy, 0.088), (1.3, 3.4, 0.015), 1)
@@ -478,9 +690,11 @@ def main():
         add_box(bm, (bx + 1.25, by - 6.68, 2.0), (0.85, 0.22, 2.75), 0)
         add_box(bm, (bx, by - 6.68, 3.15), (1.75, 0.22, 0.55), 0)
         add_box(bm, (bx, by + 6.68, 3.05), (3.3, 0.25, 0.75), 0)
-        # Visual metal boarding ramps (rear & front-right door)
+        # Visual metal boarding ramps (rear & front-right door) + bus roof hatches!
         add_solid_ramp_y(bm, bx - 0.85, bx + 0.85, by - 8.2, by - 6.7, 0.02, 0.08, 0.64, 2)
         add_solid_ramp_x(bm, bx + 3.15, bx + 1.65, by + 4.4, by + 6.5, 0.02, 0.08, 0.64, 2)
+        for hy_hatch in (-3.2, 2.8):
+            add_box(bm, (bx, by + hy_hatch, 3.64), (0.95, 0.95, 0.10), 5)
         for wx in (-1.65, 1.65):
             for wy in (-4.4, 5.6):
                 add_cyl(bm, (bx + wx, by + wy, 0.56), 0.56, 0.56, 0.42, 12, 1, rot_euler=(0, math.pi / 2, 0))
@@ -495,14 +709,11 @@ def main():
         add_box(bm, (tx, ty - 0.8, 3.65), (3.38, 9.65, 0.26), 0)
         add_box(bm, (tx - 1.58, ty - 0.8, 2.2), (0.20, 9.6, 2.75), 0)
         add_box(bm, (tx + 1.58, ty - 0.8, 2.2), (0.20, 9.6, 2.75), 0)
-        # Stylish retro turquoise & red moving-company side stripes!
         for sx in (-1.70, 1.70):
             add_box(bm, (tx + sx, ty - 0.8, 2.35), (0.04, 9.2, 0.42), 5)
             add_box(bm, (tx + sx, ty - 0.8, 1.98), (0.04, 9.2, 0.14), 3)
         add_box(bm, (tx, ty + 3.92, 2.2), (3.3, 0.22, 2.75), 0)
-        # Solid zero-clip rear loading ramp into truck cargo bay!
         add_solid_ramp_y(bm, tx - 1.45, tx + 1.45, ty - 8.4, ty - 5.6, 0.02, 0.08, 0.87, 1)
-        # Detailed Cab (+Y) with dark glass windshield, grille & headlights
         add_box(bm, (tx, ty + 5.6, 1.65), (3.0, 3.0, 2.35), 5)
         add_box(bm, (tx, ty + 6.35, 2.25), (2.72, 1.58, 0.88), 6)
         add_box(bm, (tx, ty + 7.14, 1.05), (2.2, 0.12, 0.72), 1)
@@ -527,41 +738,49 @@ def main():
         # 0:SignRed, 1:Concrete, 2:SignGlow, 3:MetalGrey, 4:WoodCrate, 5:WoodDark, 6:WhiteFence,
         # 7:Hedge, 8:Trunk, 9:Mannequin, 10:GreenWall, 11:FlowerRed, 12:Cactus, 13:BusYellow
         sx, sy = -15.5, 25.5
+        # Digital Population Counter Box + 6 glowing 7-segment digits!
         add_box(bm, (sx, sy, 0.85), (5.6, 1.05, 1.7), 3)
-        add_box(bm, (sx, sy + 0.55, 0.85), (4.6, 0.10, 0.85), 2)
-        add_box(bm, (sx, sy, 2.68), (6.8, 0.60, 2.00), 0)
-        add_box(bm, (sx, sy + 0.32, 2.68), (6.4, 0.08, 1.70), 1)
-        add_box(bm, (sx, sy + 0.37, 2.68), (6.0, 0.08, 1.40), 0)
-        # 3D stylized white block letters across the red Nuketown board (both front & back faces!)
-        for face_y in (sy + 0.43, sy - 0.33):
+        add_box(bm, (sx, sy + 0.54, 0.85), (5.0, 0.08, 1.15), 1)
+        for di in range(6):
+            dx_d = sx - 2.0 + di * 0.80
+            add_box(bm, (dx_d, sy + 0.59, 0.85), (0.56, 0.05, 0.86), 5)
+            add_box(bm, (dx_d, sy + 0.63, 0.85), (0.38, 0.04, 0.64), 2)
+        # Red & White Arrow Sign Board + 3D "NUKETOWN" letters + Atomic V-Boomerang Crest!
+        add_box(bm, (sx, sy, 2.68), (6.8, 0.60, 2.00), 1)
+        add_box(bm, (sx, sy + 0.32, 2.68), (6.4, 0.08, 1.66), 0)
+        add_box(bm, (sx, sy - 0.32, 2.68), (6.4, 0.08, 1.66), 0)
+        for face_y in (sy + 0.40, sy - 0.40):
             for li in range(8):
                 lx = sx - 2.45 + li * 0.70
                 add_box(bm, (lx, face_y, 2.72), (0.46, 0.07, 0.78), 1)
-        add_box(bm, (sx + 3.8, sy, 2.68), (1.45, 0.58, 1.45), 0, rot_euler=(0, math.pi / 4, 0))
-        add_box(bm, (sx, sy, 4.40), (2.1, 0.45, 1.75), 1)
-        add_cyl(bm, (sx, sy + 0.25, 4.45), 0.55, 0.55, 0.12, 10, 2, rot_euler=(math.pi / 2, 0, 0))
+        add_box(bm, (sx + 3.8, sy, 2.68), (1.45, 0.58, 1.45), 1, rot_euler=(0, math.pi / 4, 0))
+        add_box(bm, (sx + 3.75, sy, 2.68), (1.22, 0.64, 1.22), 0, rot_euler=(0, math.pi / 4, 0))
+        # Iconic Atomic V-Wing Boomerang + Radiation Trefoil on top of Nuketown Sign!
+        add_box(bm, (sx - 0.68, sy, 4.48), (0.46, 0.42, 2.05), 1, rot_euler=(0, -0.46, 0))
+        add_box(bm, (sx + 0.68, sy, 4.48), (0.46, 0.42, 2.05), 1, rot_euler=(0, 0.46, 0))
+        add_cyl(bm, (sx, sy + 0.24, 4.35), 0.56, 0.56, 0.14, 12, 2, rot_euler=(math.pi / 2, 0, 0))
+        add_cyl(bm, (sx, sy + 0.30, 4.35), 0.18, 0.18, 0.08, 8, 5, rot_euler=(math.pi / 2, 0, 0))
 
-        # Towering 24m Water Tower (+28.0, -31.0)
+        # Towering 24m Water Tower (+28.0, -31.0) with Catwalk Ring & Cross-Braces
         wtx, wty = 28.0, -31.0
         for lx, ly in [(-2.6, -2.6), (2.6, -2.6), (-2.6, 2.6), (2.6, 2.6)]:
             add_box(bm, (wtx + lx * 0.72, wty + ly * 0.72, 8.8), (0.45, 0.45, 17.8), 3, rot_euler=(ly * 0.04, -lx * 0.04, 0))
         add_box(bm, (wtx, wty, 6.5), (4.4, 4.4, 0.32), 3)
         add_box(bm, (wtx, wty, 12.5), (3.7, 3.7, 0.32), 3)
-        add_cyl(bm, (wtx, wty, 20.2), 3.4, 3.4, 5.8, 14, 1)
-        add_cyl(bm, (wtx, wty, 20.2), 3.45, 3.45, 0.9, 14, 0)  # red stripe around water tower!
-        add_cyl(bm, (wtx, wty, 24.1), 3.7, 0.15, 2.2, 14, 0)
+        add_cyl(bm, (wtx, wty, 17.1), 4.15, 4.15, 0.24, 16, 3)  # upper catwalk deck
+        add_cyl(bm, (wtx, wty, 20.2), 3.4, 3.4, 5.8, 16, 1)
+        add_cyl(bm, (wtx, wty, 20.2), 3.46, 3.46, 0.9, 16, 0)  # red stripe around water tower!
+        add_cyl(bm, (wtx, wty, 24.1), 3.7, 0.15, 2.2, 16, 0)
 
         # Backyard Spawn Cover Sheds + Fallout Shelter Cellar Hatches + Picnic Tables & Umbrellas!
         for s_sign, shed_y in [(-1.0, -9.0), (1.0, 9.0)]:
             shx = s_sign * 52.0
             add_box(bm, (shx, shed_y, 1.75), (4.6, 5.6, 3.5), 4)
             add_box(bm, (shx, shed_y, 3.65), (5.2, 6.2, 0.35), 5)
-            # Yellow/Black Fallout Shelter bunker hatch
             bx_h = s_sign * 44.5
             by_h = -shed_y * 1.4
             add_box(bm, (bx_h, by_h, 0.22), (2.8, 3.2, 0.28), 3)
             add_box(bm, (bx_h, by_h, 0.38), (2.4, 2.8, 0.08), 13)
-            # Backyard Picnic Table + Striped Umbrella!
             px = s_sign * 45.0
             py = shed_y * 0.15
             add_box(bm, (px, py, 0.78), (1.5, 2.6, 0.12), 4)
@@ -576,20 +795,35 @@ def main():
             mby = s_sign * -2.8
             add_box(bm, (mbx, mby, 0.62), (0.14, 0.14, 1.15), 6)
             add_box(bm, (mbx, mby, 1.25), (0.52, 0.32, 0.30), 3)
-            add_box(bm, (mbx, mby + 0.18, 1.38), (0.05, 0.06, 0.24), 11)  # red mail flag!
-            # Fire hydrant
+            add_box(bm, (mbx, mby + 0.18, 1.38), (0.05, 0.06, 0.24), 11)
             fhx = s_sign * 14.8
             fhy = s_sign * 14.0
             add_cyl(bm, (fhx, fhy, 0.48), 0.20, 0.18, 0.72, 8, 11)
             add_cyl(bm, (fhx, fhy, 0.88), 0.22, 0.10, 0.22, 8, 1)
 
-        # White Picket Fences around yards
+        # Sculpted White Picket Fences (horizontal rails + individual vertical picket slats!)
+        def add_picket_run_x(cx_f, cy_f, length_x):
+            add_box(bm, (cx_f, cy_f, 0.45), (length_x, 0.16, 0.12), 6)
+            add_box(bm, (cx_f, cy_f, 1.22), (length_x, 0.16, 0.12), 6)
+            n_p = int(length_x / 0.55)
+            x0_p = cx_f - length_x * 0.5 + 0.25
+            for pi in range(n_p):
+                add_box(bm, (x0_p + pi * 0.55, cy_f, 0.84), (0.24, 0.24, 1.62), 6)
+
+        def add_picket_run_y(cx_f, cy_f, length_y):
+            add_box(bm, (cx_f, cy_f, 0.45), (0.16, length_y, 0.12), 6)
+            add_box(bm, (cx_f, cy_f, 1.22), (0.16, length_y, 0.12), 6)
+            n_p = int(length_y / 0.55)
+            y0_p = cy_f - length_y * 0.5 + 0.25
+            for pi in range(n_p):
+                add_box(bm, (cx_f, y0_p + pi * 0.55, 0.84), (0.24, 0.24, 1.62), 6)
+
         for fy in (-24.5, 24.5):
-            add_box(bm, (-35.0, fy, 0.85), (22.0, 0.30, 1.65), 6)
-            add_box(bm, (35.0, fy, 0.85), (22.0, 0.30, 1.65), 6)
+            add_picket_run_x(-35.0, fy, 22.0)
+            add_picket_run_x(35.0, fy, 22.0)
         for side_x in (-18.5, 18.5):
-            add_box(bm, (side_x, -18.0, 0.85), (0.30, 10.5, 1.65), 6)
-            add_box(bm, (side_x, 14.0, 0.85), (0.30, 9.0, 1.65), 6)
+            add_picket_run_y(side_x, -18.0, 10.5)
+            add_picket_run_y(side_x, 14.0, 9.0)
 
         # Outer Arena Boundary Fence with Concrete Pillars (124m x 84m)
         add_box(bm, (0, -42.0, 2.2), (124.8, 0.5, 4.4), 3)
